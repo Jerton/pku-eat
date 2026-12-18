@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mplcache/
+.DS_Store
+data/
+deploy/
+output/*.html
+output/*.json

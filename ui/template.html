@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>__ORIGIN_NAME__ · 公共交通等车程与美食指南</title>
+  <style>
+__LEAFLET_CSS__
+  </style>
+  <style>
+__APP_CSS__
+  </style>
+</head>
+<body class="theme-light">
+  <div id="map" class="tile-light" role="region" aria-label="北京公共交通等车程地图"></div>
+
+  <button id="btn-drawer-expand" class="tool-pill" type="button" aria-label="展开列表">展开推荐</button>
+
+  <aside id="drawer" aria-label="推荐与路线面板">
+    <header id="drawer-header">
+      <div class="origin-heading">
+        <span class="origin-dot" aria-hidden="true"></span>
+        <h1 class="drawer-title">__ORIGIN_NAME__</h1>
+        <p class="drawer-subtitle">步行 · 地铁 · 公交（不含单车与打车）</p>
+      </div>
+      <button id="btn-drawer-collapse" class="icon-btn" type="button" title="收起面板" aria-label="收起面板">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 3.5L5.5 8L10 12.5" />
+        </svg>
+      </button>
+    </header>
+
+    <div id="view-list">
+      <div class="search-row">
+        <div class="search-box">
+          <svg class="search-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="7.25" cy="7.25" r="4.75" />
+            <path d="M10.8 10.8L14 14" />
+          </svg>
+          <input id="search-input" type="search" placeholder="搜店名、菜名或商圈..." autocomplete="off" aria-label="搜索店名、菜名或商圈" />
+        </div>
+        <button id="btn-filter-toggle" class="icon-btn" type="button" title="筛选菜系与预算" aria-label="筛选菜系与预算" aria-expanded="false" aria-controls="filter-tray">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="2" y1="4" x2="4.5" y2="4" />
+            <circle cx="6" cy="4" r="1.5" />
+            <line x1="7.5" y1="4" x2="14" y2="4" />
+            <line x1="2" y1="8" x2="8.5" y2="8" />
+            <circle cx="10" cy="8" r="1.5" />
+            <line x1="11.5" y1="8" x2="14" y2="8" />
+            <line x1="2" y1="12" x2="5.5" y2="12" />
+            <circle cx="7" cy="12" r="1.5" />
+            <line x1="8.5" y1="12" x2="14" y2="12" />
+          </svg>
+          <span id="filter-badge" class="filter-badge hidden"></span>
+        </button>
+        <button id="btn-lucky" class="btn-soft" type="button" title="按当前筛选随机挑一家">随便挑</button>
+      </div>
+
+      <div id="seg-time" class="seg-control" role="group" aria-label="可达时间筛选">
+        <button class="seg-btn active" data-b="all" type="button">全部可达</button>
+        <button class="seg-btn" data-b="within_30" type="button">30 分钟内</button>
+        <button class="seg-btn" data-b="within_60" type="button">30–60 分钟</button>
+      </div>
+
+      <div id="filter-tray" class="hidden">
+        <div class="filter-group">
+          <div class="filter-label">浏览内容</div>
+          <div id="browse-mode-seg" class="chip-wrap">
+            <button class="chip active" data-m="restaurants" type="button">必吃餐厅</button>
+            <button class="chip" data-m="hubs" type="button">商圈</button>
+            <button class="chip" data-m="stations" type="button">地铁站</button>
+          </div>
+        </div>
+
+        <div id="filter-group-cuisine" class="filter-group">
+          <div class="filter-label">菜系</div>
+          <div id="cuisine-chips" class="chip-wrap">
+            <button class="chip active" data-c="all" type="button">全部</button>
+            <button class="chip" data-c="铜锅涮肉/羊蝎子" type="button">涮肉/羊蝎子</button>
+            <button class="chip" data-c="北京烤鸭/京菜" type="button">烤鸭/京菜</button>
+            <button class="chip" data-c="地方菜/川湘鄂" type="button">川湘鄂菜</button>
+            <button class="chip" data-c="新疆/云南/西北菜" type="button">新疆/云南/西北</button>
+            <button class="chip" data-c="烤肉/烧烤" type="button">烤肉/烧烤</button>
+            <button class="chip" data-c="火锅/海鲜锅" type="button">火锅/海鲜锅</button>
+            <button class="chip" data-c="韩餐/日料/东南亚" type="button">日韩/东南亚</button>
+            <button class="chip" data-c="江浙/粤菜/西餐" type="button">江浙/粤/西餐</button>
+          </div>
+        </div>
+
+        <div id="filter-group-price" class="filter-group">
+          <div class="filter-label">人均预算</div>
+          <div id="price-chips" class="chip-wrap">
+            <button class="chip active" data-p="all" type="button">不限</button>
+            <button class="chip" data-p="low" type="button">≤ ¥100</button>
+            <button class="chip" data-p="mid" type="button">¥100–200</button>
+            <button class="chip" data-p="high" type="button">¥200+</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="result-summary" aria-live="polite"></div>
+      <div id="card-list"></div>
+    </div>
+
+    <div id="view-detail" class="hidden">
+      <div class="detail-bar">
+        <button id="btn-back" class="ghost-btn" type="button">← 返回列表</button>
+        <button id="btn-clear-route" class="ghost-btn" type="button">清除路线</button>
+      </div>
+      <div id="detail-body"></div>
+    </div>
+  </aside>
+
+  <div id="map-toolbar" role="toolbar" aria-label="地图控制栏">
+    <button id="pill-30" class="tool-pill" type="button" title="显示/隐藏 30 分钟等车程面"><span class="dot-sm" style="background:var(--t30)" aria-hidden="true"></span><span id="pill-30-text">30分</span></button>
+    <button id="pill-60" class="tool-pill" type="button" title="显示/隐藏 60 分钟等车程面"><span class="dot-sm" style="background:var(--t60)" aria-hidden="true"></span><span id="pill-60-text">60分</span></button>
+    <button id="btn-layers" class="tool-pill" type="button" aria-expanded="false" aria-controls="layers-popover">图层与对比</button>
+    <button id="btn-theme" class="tool-pill" type="button" title="切换浅色/深色主题" aria-label="切换主题">深色</button>
+  </div>
+
+  <div id="layers-popover" class="hidden" role="dialog" aria-label="图层与通勤场景">
+    <div class="pop-section">
+      <div class="pop-title">通勤场景</div>
+      <div id="scenario-list"></div>
+      <div id="mode-bars" class="mini-bars"></div>
+    </div>
+
+    <div class="pop-section">
+      <div class="pop-title">等车程面范围</div>
+      <div class="toggle-grid">
+        <label class="toggle-item"><input id="chk-b15" type="checkbox" /><span>15 分钟</span></label>
+        <label class="toggle-item"><input id="chk-b30" type="checkbox" checked /><span>30 分钟</span></label>
+        <label class="toggle-item"><input id="chk-b45" type="checkbox" /><span>45 分钟</span></label>
+        <label class="toggle-item"><input id="chk-b60" type="checkbox" checked /><span>60 分钟</span></label>
+      </div>
+    </div>
+
+    <div class="pop-section">
+      <div class="pop-title">地图图层</div>
+      <div class="toggle-grid">
+        <label class="toggle-item"><input id="chk-rests" type="checkbox" checked /><span>精选餐厅</span></label>
+        <label class="toggle-item"><input id="chk-sub-lines" type="checkbox" checked /><span>地铁线路</span></label>
+        <label class="toggle-item"><input id="chk-sub-st" type="checkbox" /><span>地铁站点</span></label>
+        <label class="toggle-item"><input id="chk-osm-rests" type="checkbox" /><span>周边 250 家店</span></label>
+        <label class="toggle-item"><input id="chk-malls" type="checkbox" /><span>大型商场</span></label>
+        <label class="toggle-item"><input id="chk-rings" type="checkbox" /><span>直线距离圆</span></label>
+      </div>
+    </div>
+
+    <div class="pop-section">
+      <div class="pop-title">底图风格</div>
+      <div id="basemap-seg" class="seg-control basemap-seg">
+        <button class="seg-btn active" data-bm="light" type="button">浅色</button>
+        <button class="seg-btn" data-bm="dark" type="button">暗夜</button>
+        <button class="seg-btn" data-bm="sat" type="button">卫星</button>
+        <button class="seg-btn" data-bm="offline" type="button">离线</button>
+      </div>
+    </div>
+
+    <button id="btn-dl-geojson" class="btn-export" type="button">导出当前等车程面 GeoJSON</button>
+  </div>
+
+  <div id="map-footer" aria-label="图例与操作提示">
+    <span class="footer-item"><span class="dot-sm" style="background:var(--t30)" aria-hidden="true"></span> 30分内</span>
+    <span class="footer-item"><span class="dot-sm" style="background:var(--t60)" aria-hidden="true"></span> 60分内</span>
+    <span class="footer-sep" aria-hidden="true">｜</span>
+    <span>点击地图任意点测算路线</span>
+  </div>
+
+  <script>
+__LEAFLET_JS__
+  </script>
+  <script>
+    window.ISOCHRONE_DATA = __PAYLOAD_JSON__;
+  </script>
+  <script>
+__APP_JS__
+  </script>
+</body>
+</html>
