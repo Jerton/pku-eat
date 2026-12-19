@@ -11,6 +11,7 @@ import numpy as np
 from data_fetcher import DATA_DIR
 from geo_utils import wgs84_to_gcj02
 from isochrone_engine import IsochroneSolver
+from restaurants_db import COLLECTION_META
 
 PROJECT_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = PROJECT_DIR / "assets"
@@ -227,6 +228,7 @@ def build_interactive_html(
         "subway_lines": _serialize_subway_lines_gcj(primary_solver),
         "reachable_stations": stations_gcj,
         "bus_anchors": _sample_reachable_bus_anchors_gcj(primary_solver),
+        "collections": COLLECTION_META,
         "restaurants": rests_gcj,
         "dining": hubs_gcj,
         "malls": malls_gcj,
@@ -247,8 +249,8 @@ def build_interactive_html(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(html, encoding="utf-8")
 
-    # Automatically sync ready-to-upload GitHub Pages deploy/index.html
-    deploy_index = PROJECT_DIR / "deploy" / "index.html"
-    deploy_index.parent.mkdir(parents=True, exist_ok=True)
-    deploy_index.write_text(html, encoding="utf-8")
+    # Automatically sync ready-to-upload GitHub Pages root index.html & deploy/index.html
+    for target in (PROJECT_DIR / "index.html", PROJECT_DIR / "deploy" / "index.html"):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(html, encoding="utf-8")
     return output_path

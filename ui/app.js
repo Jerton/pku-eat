@@ -31,9 +31,9 @@
   };
 
   const SEARCH_PLACEHOLDERS = {
-    restaurants: '搜店名、菜名或商圈（如 涮肉、烤鸭、大融城）',
-    hubs: '搜商圈、区域或特色美食（如 五道口、大融城）',
-    stations: '搜地铁站名或线路（如 4号线、国贸、西单）',
+    restaurants: '搜店名、菜名或商圈...',
+    hubs: '搜商圈或特色美食...',
+    stations: '搜地铁站名或线路...',
   };
 
   // Screen-space collision box for labeled restaurant pills (padded)
@@ -51,6 +51,7 @@
 
   let browseMode = 'restaurants'; // 'restaurants' | 'hubs' | 'stations'
   let timeBucket = 'all';         // 'all' | 'within_30' | 'within_60'
+  let collectionFilter = 'all';   // 'all' | 'hidden_gem' | 'liaison' | 'old_beijing' | 'new_mall' | 'global_spicy' | 'splurge'
   let cuisineFilter = 'all';
   let priceFilter = 'all';
   let searchQuery = '';
@@ -674,12 +675,14 @@
     const q = searchQuery.trim().toLowerCase();
     return (DATA.restaurants || []).filter((r) => {
       if (timeBucket !== 'all' && bucketOfMinutes(r.minutes, r.bucket) !== timeBucket) return false;
+      if (collectionFilter !== 'all' && r.collection !== collectionFilter) return false;
       if (cuisineFilter !== 'all' && r.cuisine !== cuisineFilter) return false;
       if (priceFilter === 'low' && r.avg_price > 100) return false;
       if (priceFilter === 'mid' && (r.avg_price < 100 || r.avg_price > 200)) return false;
       if (priceFilter === 'high' && r.avg_price < 200) return false;
       if (q) {
-        const hay = `${r.name} ${r.area} ${r.district} ${r.cuisine} ${r.badge} ${r.must_order} ${r.highlight} ${(r.route && r.route.summary_zh) || ''}`.toLowerCase();
+        const menuText = (r.menu || []).map((m) => m.name).join(' ');
+        const hay = `${r.name} ${r.area} ${r.district} ${r.cuisine} ${r.badge} ${r.source_note || ''} ${r.must_order} ${menuText} ${r.highlight} ${(r.route && r.route.summary_zh) || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -714,10 +717,12 @@
     const badge = $('filter-badge');
     const cuisineGrp = $('filter-group-cuisine');
     const priceGrp = $('filter-group-price');
+    const colBar = $('collection-bar');
 
     const isRest = browseMode === 'restaurants';
     if (cuisineGrp) cuisineGrp.classList.toggle('hidden', !isRest);
     if (priceGrp) priceGrp.classList.toggle('hidden', !isRest);
+    if (colBar) colBar.classList.toggle('hidden', !isRest);
 
     let activeCount = 0;
     if (browseMode !== 'restaurants') activeCount += 1;
@@ -737,11 +742,16 @@
 
   function resetAllFilters() {
     timeBucket = 'all';
+    collectionFilter = 'all';
     cuisineFilter = 'all';
     priceFilter = 'all';
     searchQuery = '';
     const input = $('search-input');
     if (input) input.value = '';
+    const colBar = $('collection-bar');
+    if (colBar) {
+      colBar.querySelectorAll('.col-pill').forEach((b) => b.classList.toggle('active', b.dataset.col === 'all'));
+    }
 
     const segTime = $('seg-time');
     if (segTime) {
@@ -992,9 +1002,14 @@
       const items = getFilteredRestaurants();
       const within30 = items.filter((r) => bucketOfMinutes(r.minutes, r.bucket) === 'within_30').length;
       if (summaryEl) {
-        summaryEl.textContent = items.length
-          ? `共 ${items.length} 家精选餐厅 · 30 分钟内 ${within30} 家`
-          : '暂无符合条件的餐厅';
+        const colMeta = collectionFilter !== 'all' && DATA.collections && DATA.collections[collectionFilter];
+        if (!items.length) {
+          summaryEl.textContent = '暂无符合条件的餐厅';
+        } else if (colMeta) {
+          summaryEl.textContent = `${colMeta.label}（${items.length}家）· ${colMeta.desc}`;
+        } else {
+          summaryEl.textContent = `共 ${items.length} 家餐厅 · 30 分钟内 ${within30} 家 · 含宝藏小馆与驻京办`;
+        }
       }
 
       if (!items.length) {
@@ -1011,13 +1026,20 @@
         const isSel = selectedItem && selectedItem.type === 'restaurant' && selectedItem.id === r.id;
         const tCls = timeTierClass(r.minutes, r.bucket);
         const dishes = (r.must_order || '').replace(/、/g, ' · ');
-        return `<div class="item-card${isSel ? ' active' : ''}" data-type="restaurant" data-id="${escapeHtml(r.id)}" role="button" tabindex="0">
-          <div class="card-row-1">
-            <span class="card-title">${escapeHtml(r.name)}</span>
-            <span class="time-pill ${tCls}">${Math.round(r.minutes)} 分</span>
+        const hasDeal = r.deals && r.deals.has_deal;
+        const thumbHtml = r.photo
+          ? `<img class="card-thumb" src="${escapeHtml(r.photo)}" alt="${escapeHtml(r.name)}" loading="lazy" onerror="this.style.display='none'" />`
+          : '';
+        return `<div class="item-card has-thumb${isSel ? ' active' : ''}" data-type="restaurant" data-id="${escapeHtml(r.id)}" role="button" tabindex="0">
+          ${thumbHtml}
+          <div class="card-main">
+            <div class="card-row-1">
+              <span class="card-title">${escapeHtml(r.name)}</span>
+              <span class="time-pill ${tCls}">${Math.round(r.minutes)} 分</span>
+            </div>
+            <div class="card-row-2">${escapeHtml(r.area)} · ¥${r.avg_price}${r.badge ? ` · <span class="honor-tag">${escapeHtml(r.badge)}</span>` : ''}${hasDeal ? '<span class="deal-micro">团购</span>' : ''}</div>
+            <div class="card-row-3">${escapeHtml(dishes)}</div>
           </div>
-          <div class="card-row-2">${escapeHtml(r.area)} · ¥${r.avg_price}${r.badge ? ` · <span class="honor-tag">${escapeHtml(r.badge)}</span>` : ''}</div>
-          <div class="card-row-3">${escapeHtml(dishes)}</div>
         </div>`;
       }).join('');
 
@@ -1338,11 +1360,62 @@
     if (viewDetail) viewDetail.classList.remove('hidden');
 
     if (detailBody) {
-      const dishes = (config.dishes || []).filter(Boolean);
-      const dishesHtml = dishes.length
-        ? `<div class="detail-section-title">${escapeHtml(config.dishesLabel || '招牌必点')}</div>
-           <div class="dish-pills">${dishes.map((d) => `<span class="dish-pill">${escapeHtml(d)}</span>`).join('')}</div>`
+      const photoHtml = config.photo
+        ? `<div class="detail-photo-wrap">
+            <img class="detail-photo" src="${escapeHtml(config.photo)}" alt="${escapeHtml(config.title)}" onerror="this.parentElement.style.display='none'" />
+            <div class="detail-photo-cap">
+              <span>${escapeHtml(config.photoCaption || '招牌菜参考图')}</span>
+              ${config.collectionLabel ? `<span class="detail-col-tag">${escapeHtml(config.collectionLabel)}</span>` : ''}
+            </div>
+          </div>`
         : '';
+
+      const menuItems = config.menu || [];
+      let menuOrDishesHtml = '';
+      if (menuItems.length) {
+        menuOrDishesHtml = `<div class="detail-section-title">招牌菜单与参考价</div>
+          <div class="menu-card">${menuItems.map((m) => `<div class="menu-row">
+            <div class="menu-left">
+              <span class="menu-name">${escapeHtml(m.name)}</span>
+              ${m.tag ? `<span class="menu-tag">${escapeHtml(m.tag)}</span>` : ''}
+            </div>
+            <span class="menu-price">${escapeHtml(m.price)}</span>
+          </div>`).join('')}</div>`;
+      } else {
+        const dishes = (config.dishes || []).filter(Boolean);
+        if (dishes.length) {
+          menuOrDishesHtml = `<div class="detail-section-title">${escapeHtml(config.dishesLabel || '招牌必点')}</div>
+            <div class="dish-pills">${dishes.map((d) => `<span class="dish-pill">${escapeHtml(d)}</span>`).join('')}</div>`;
+        }
+      }
+
+      let dealsHtml = '';
+      if (config.deals) {
+        const dl = config.deals;
+        const dealItemsHtml = (dl.items || []).map((it) => `<div class="deal-item">
+          <span class="deal-title">${escapeHtml(it.title)}</span>
+          <span class="deal-prices"><span class="deal-price">${escapeHtml(it.price)}</span>${it.orig ? `<span class="deal-orig">${escapeHtml(it.orig)}</span>` : ''}</span>
+        </div>`).join('');
+        dealsHtml = `<div class="detail-section-title">团购套餐与省钱参考</div>
+          <div class="deals-card${dl.has_deal ? '' : ' no-deal'}">
+            <div class="deals-summary">${escapeHtml(dl.summary || '')}</div>
+            ${dealItemsHtml}
+            ${dl.note ? `<div class="deal-note">${escapeHtml(dl.note)}</div>` : ''}
+          </div>`;
+      }
+
+      let extLinksHtml = '';
+      if (config.extQuery && config.destLatLon && config.destLatLon.length >= 2) {
+        const qEnc = encodeURIComponent(config.extQuery);
+        const dpUrl = `https://www.dianping.com/search/keyword/2/0_${qEnc}`;
+        const amapUrl = `https://uri.amap.com/marker?position=${config.destLatLon[1].toFixed(6)},${config.destLatLon[0].toFixed(6)}&name=${qEnc}&coordinate=gaode&callnative=0`;
+        const xhsUrl = `https://www.xiaohongshu.com/search_result?keyword=${qEnc}`;
+        extLinksHtml = `<div class="ext-links">
+          <a class="ext-btn" href="${dpUrl}" target="_blank" rel="noopener noreferrer">点评查团购</a>
+          <a class="ext-btn" href="${amapUrl}" target="_blank" rel="noopener noreferrer">高德实景导航</a>
+          <a class="ext-btn" href="${xhsUrl}" target="_blank" rel="noopener noreferrer">小红书看实拍</a>
+        </div>`;
+      }
 
       const noteHtml = config.note
         ? `<div class="detail-section-title">${escapeHtml(config.noteLabel || '推荐理由与贴士')}</div>
@@ -1352,9 +1425,11 @@
       const tCls = timeTierClass(config.totalMin, config.bucket);
 
       detailBody.innerHTML = `
+        ${photoHtml}
         ${config.honor ? `<div class="detail-honor">${escapeHtml(config.honor)}</div>` : ''}
         <h2 class="detail-title">${escapeHtml(config.title)}</h2>
         <div class="detail-sub">${escapeHtml(config.subtitle)}</div>
+        ${config.sourceNote ? `<div class="detail-source">入选依据：${escapeHtml(config.sourceNote)}</div>` : ''}
 
         <div class="detail-metrics">
           <div class="dm-card">
@@ -1374,7 +1449,9 @@
           </div>
         </div>
 
-        ${dishesHtml}
+        ${menuOrDishesHtml}
+        ${dealsHtml}
+        ${extLinksHtml}
         ${noteHtml}
 
         <div class="detail-section-title">换乘路线 · 从 ${escapeHtml(DATA.origin.name)} 出发</div>
@@ -1415,10 +1492,15 @@
       ? `平峰 ${Math.round(r.offpeak_minutes)}分`
       : (route.mode_category || '公共交通');
 
+    const colMeta = r.collection && DATA.collections && DATA.collections[r.collection];
     openDetailView({
+      photo: r.photo,
+      photoCaption: r.photo_caption,
+      collectionLabel: colMeta ? colMeta.label : '',
       honor: r.badge,
       title: r.name,
       subtitle: `${r.area} · ${r.cuisine} · ${route.mode_category || '公共交通'}`,
+      sourceNote: r.source_note,
       totalMin: r.minutes,
       bucket: r.bucket,
       timeSub: offSub,
@@ -1427,9 +1509,12 @@
       metric2Sub: stats.transfers === 0 ? '无需换乘' : `换乘 ${stats.transfers} 次`,
       walkVal: formatWalkDist(stats.walkDistM),
       walkSub: stats.walkMin > 0 ? `约 ${Math.round(stats.walkMin)} 分钟` : '出站即达',
+      menu: r.menu || [],
+      deals: r.deals || null,
+      extQuery: r.name.replace(/（.*?）/g, ''),
       dishesLabel: '招牌必点',
       dishes,
-      noteLabel: '推荐理由与贴士',
+      noteLabel: '探店贴士与避坑',
       note: r.highlight,
       legs: route.legs || [],
       destLatLon: [r.lat, r.lon],
@@ -1716,6 +1801,19 @@
           segTime.querySelectorAll('.seg-btn').forEach((b) => b.classList.remove('active'));
           btn.classList.add('active');
           timeBucket = btn.dataset.b || 'all';
+          renderAll();
+        });
+      });
+    }
+
+    // 5b. Collection category strip (宝藏小馆 / 驻京办神店 / 老北京烟火 / 大融城新店 / 异国夜宵 / 顶配犒劳)
+    const colBar = $('collection-bar');
+    if (colBar) {
+      colBar.querySelectorAll('.col-pill').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          colBar.querySelectorAll('.col-pill').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          collectionFilter = btn.dataset.col || 'all';
           renderAll();
         });
       });

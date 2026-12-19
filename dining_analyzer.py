@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 from data_fetcher import DATA_DIR
 from dining_spots import BEIJING_DINING_HUBS, DiningHub
 from isochrone_engine import IsochroneSolver, RouteResult
-from restaurants_db import BEIJING_RESTAURANTS, Restaurant
+from restaurants_db import BEIJING_RESTAURANTS, COLLECTION_META, Restaurant
 
 
 def _serialize_route(route: RouteResult) -> Dict[str, Any]:

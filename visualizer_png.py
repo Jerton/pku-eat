@@ -276,8 +276,8 @@ def render_static_map(
 
     pick30_ids = [
         "boots_darongcheng", "guimanlong_darongcheng", "laicai_darongcheng",
-        "yujian_ajiacun", "t6_hotpot_wdk", "xinjiang_fanzhuang",
-        "haoye_yangxiezi", "beipinglou_mdy", "manhengji_pinganli", "zhenziwei_dzs",
+        "shuipingyouxian_lsf", "yujian_ajiacun", "qiantang_huayuan",
+        "haoye_yangxiezi", "beipinglou_mdy", "hantenggeli_xinjiang", "manhengji_pinganli",
     ]
     pick60_ids = [
         "bazhou_jinsite", "liqiaoshun_beiwali", "ciqi_shuanrou",

@@ -149,9 +149,15 @@ def test_generated_artifacts_valid():
     assert mins == [15, 30, 45, 60]
 
     rests = json.loads(rest_file.read_text(encoding="utf-8"))
-    assert len(rests) == 40
-    assert sum(1 for r in rests if r["minutes"] <= 30.0) >= 12
-    assert sum(1 for r in rests if r["minutes"] <= 60.0) >= 35
+    assert len(rests) >= 50
+    assert sum(1 for r in rests if r["minutes"] <= 30.0) >= 15
+    assert sum(1 for r in rests if r["minutes"] <= 60.0) >= 45
+    collections = {r["collection"] for r in rests}
+    assert {"hidden_gem", "liaison", "old_beijing", "new_mall", "global_spicy", "splurge"}.issubset(collections)
+    for r in rests:
+        assert r.get("menu") and len(r["menu"]) >= 3
+        assert isinstance(r.get("deals"), dict) and "has_deal" in r["deals"]
+        assert r.get("photo") and (PROJECT_DIR / r["photo"]).exists(), f"Missing photo: {r.get('photo')}"
     # Verify obsolete closed Shibaojie is NOT listed as a current venue
     assert all("食宝街" not in r["name"] and "食宝街" not in r["area"] for r in rests)
     assert any("大融城" in r["area"] for r in rests)
@@ -168,7 +174,9 @@ def test_generated_artifacts_valid():
     assert "北京大学东门" in html
     assert "浩爷羊蝎子" in html
     assert "来菜·湖北头牌藕汤" in html
+    assert "彭姐麻辣烫" in html
+    assert "汗腾格里" in html
 
-    deploy_html = PROJECT_DIR / "deploy" / "index.html"
-    assert deploy_html.exists()
-    assert deploy_html.read_text(encoding="utf-8") == html
+    root_html = PROJECT_DIR / "index.html"
+    assert root_html.exists()
+    assert root_html.read_text(encoding="utf-8") == html
