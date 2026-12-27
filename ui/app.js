@@ -11,10 +11,10 @@
   // Constants & Design Palette (Editorial Warmth × Apple Maps Restraint)
   // =========================================================================
   const BAND_STYLE = {
-    15: { color: '#059669', weight: 2.0, fillColor: '#059669', fillOpacity: 0.14, opacity: 0.86 },
-    30: { color: '#0D9488', weight: 2.4, fillColor: '#0D9488', fillOpacity: 0.16, opacity: 0.90 },
-    45: { color: '#D97706', weight: 1.9, fillColor: '#D97706', fillOpacity: 0.08, opacity: 0.80, dashArray: '6, 5' },
-    60: { color: '#D97757', weight: 2.2, fillColor: '#D97757', fillOpacity: 0.09, opacity: 0.86 },
+    15: { color: '#059669', weight: 2.2, fillColor: '#059669', fillOpacity: 0.16, opacity: 0.88 },
+    30: { color: '#0D9488', weight: 2.6, fillColor: '#0D9488', fillOpacity: 0.21, opacity: 0.94 },
+    45: { color: '#D97706', weight: 2.0, fillColor: '#D97706', fillOpacity: 0.09, opacity: 0.82, dashArray: '6, 5' },
+    60: { color: '#D97757', weight: 2.4, fillColor: '#D97757', fillOpacity: 0.13, opacity: 0.90 },
   };
 
   const BAND_ORDER = [60, 45, 30, 15];
@@ -1253,10 +1253,6 @@
 
     const area30 = getScenarioBandArea(sc, 30);
     const area60 = getScenarioBandArea(sc, 60);
-    const p30Text = $('pill-30-text');
-    const p60Text = $('pill-60-text');
-    if (p30Text) p30Text.textContent = `30分 · ${area30.toFixed(0)} km²`;
-    if (p60Text) p60Text.textContent = `60分 · ${area60.toFixed(0)} km²`;
 
     const scList = $('scenario-list');
     if (scList) {
@@ -1268,6 +1264,76 @@
     }
 
     syncBandUI();
+    syncHeroAndGuideStats(area30, area60);
+  }
+
+  function syncHeroAndGuideStats(overrideA30, overrideA60) {
+    const sc = DATA.scenarios && DATA.scenarios[currentScenarioKey];
+    const area30 = Number.isFinite(overrideA30) ? overrideA30 : getScenarioBandArea(sc, 30);
+    const area60 = Number.isFinite(overrideA60) ? overrideA60 : getScenarioBandArea(sc, 60);
+    const uniqueRests = getAllRestaurants().filter((r) => !(r.is_user_pick && r.same_as_builtin));
+    const totalRests = uniqueRests.length;
+    const within30Count = uniqueRests.filter((r) => bucketOfMinutes(r.minutes, r.bucket) === 'within_30').length;
+    const picksCount = getAllRestaurants().filter((r) => (
+      r.is_user_pick || (userPicks.starredIds.includes(r.id) && !tastedBuiltinIds.has(r.id))
+    )).length;
+
+    const p30Text = $('pill-30-text');
+    const p60Text = $('pill-60-text');
+    const pRestText = $('pill-rests-text');
+    if (p30Text) p30Text.textContent = `半小时可达 · ${area30.toFixed(0)} km²`;
+    if (p60Text) p60Text.textContent = `1 小时可达 · ${area60.toFixed(0)} km²`;
+    if (pRestText) pRestText.textContent = `共 ${totalRests} 家（30分内 ${within30Count} 家）`;
+
+    const h30 = $('hero-stat-30');
+    const h60 = $('hero-stat-60');
+    const hRest = $('hero-stat-rests');
+    if (h30) h30.textContent = `${area30.toFixed(0)} km²`;
+    if (h60) h60.textContent = `${area60.toFixed(0)} km²`;
+    if (hRest) hRest.textContent = `${totalRests} 家`;
+
+    const g30 = $('guide-area-30');
+    const g60 = $('guide-area-60');
+    const gRest = $('guide-rest-count');
+    if (g30) g30.textContent = `步行 + 地铁 + 公交半小时可达 · ${area30.toFixed(0)} km²`;
+    if (g60) g60.textContent = `纯公共交通 1 小时可达 · ${area60.toFixed(0)} km²`;
+    if (gRest) gRest.textContent = `共 ${totalRests} 家（含 ${picksCount} 家桐胃选）· 点任意处算路`;
+  }
+
+  function highlightMapLayer(key) {
+    document.body.classList.toggle('highlight-rests', key === 'rests');
+    [15, 30, 45, 60].forEach((m) => {
+      const lyr = isoLayers[m];
+      if (!lyr || !map.hasLayer(lyr)) return;
+      const base = BAND_STYLE[m] || BAND_STYLE[60];
+      if (!key || key === 'rests') {
+        lyr.setStyle(base);
+      } else if (String(m) === String(key)) {
+        lyr.setStyle({
+          ...base,
+          weight: (base.weight || 2.2) + 1.8,
+          opacity: 1,
+          fillOpacity: m === 30 ? 0.34 : 0.25,
+        });
+      } else {
+        lyr.setStyle({
+          ...base,
+          opacity: 0.28,
+          fillOpacity: 0.03,
+        });
+      }
+    });
+  }
+
+  function syncRestsLegendUI() {
+    const pillRests = $('pill-rests');
+    const chkRests = $('chk-rests');
+    const visible = map.hasLayer(restMarkerGroup);
+    if (chkRests) chkRests.checked = visible;
+    if (pillRests) {
+      pillRests.classList.toggle('off', !visible);
+      pillRests.setAttribute('aria-pressed', String(visible));
+    }
   }
 
   function buildScenarioPopover() {
@@ -2084,6 +2150,8 @@
       if (expandBtn) expandBtn.classList.remove('visible');
     }
 
+    closeGuideCard(false);
+
     if (viewList) viewList.classList.add('hidden');
     if (viewDetail) viewDetail.classList.remove('hidden');
 
@@ -2747,6 +2815,397 @@
     }
   }
 
+  function triggerLuckyPick() {
+    const items = getFilteredRestaurants();
+    if (!items.length) return;
+    let pool = items;
+    if (items.length > 1 && lastLuckyId) {
+      pool = items.filter((r) => r.id !== lastLuckyId);
+    }
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    lastLuckyId = pick.id;
+    selectRestaurant(pick.id);
+  }
+
+  function openGuideCard() {
+    closeLayersPopover();
+    syncHeroAndGuideStats();
+    const card = $('map-guide-card');
+    if (card) card.classList.remove('hidden');
+  }
+
+  function closeGuideCard(remember) {
+    highlightMapLayer(null);
+    const card = $('map-guide-card');
+    if (card) card.classList.add('hidden');
+    if (remember) {
+      try {
+        window.sessionStorage.setItem('pku_eat_guide_seen', '1');
+      } catch (_) {
+        // Ignore sessionStorage restrictions
+      }
+    }
+  }
+
+  function hasSeenGuideThisSession() {
+    try {
+      return window.sessionStorage.getItem('pku_eat_guide_seen') === '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function applyHeroPreset(preset) {
+    if (!preset || preset === 'all') return;
+    resetAllFilters();
+    if (preset === 'within_30') {
+      timeBucket = 'within_30';
+      const segTime = $('seg-time');
+      if (segTime) {
+        segTime.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.b === 'within_30'));
+      }
+    } else if (preset === 'low_price') {
+      priceFilter = 'low';
+      const pChips = $('price-chips');
+      if (pChips) {
+        pChips.querySelectorAll('.chip').forEach((b) => b.classList.toggle('active', b.dataset.p === 'low'));
+      }
+    } else if (['my_picks', 'liaison', 'new_mall', 'old_beijing', 'hidden_gem'].includes(preset)) {
+      setCollectionFilter(preset);
+      return;
+    }
+    updateFilterBadge();
+    renderAll();
+  }
+
+  function frameIsochronesInViewport() {
+    map.invalidateSize();
+    const lyr60 = isoLayers[60];
+    if (lyr60 && typeof lyr60.getBounds === 'function') {
+      const b = lyr60.getBounds();
+      if (b && b.isValid()) {
+        const vw = window.innerWidth || 1280;
+        const vh = window.innerHeight || 800;
+        const isDesktop = vw > 768;
+        const drawer = $('drawer');
+        const drawerOpen = isDesktop && drawer && !drawer.classList.contains('collapsed');
+        const maxSideBudget = Math.round(vw * 0.54);
+        let padLeft = drawerOpen ? 410 : 36;
+        let padRight = isDesktop ? 286 : 28;
+        if (padLeft + padRight > maxSideBudget) {
+          const scale = maxSideBudget / (padLeft + padRight);
+          padLeft = Math.round(padLeft * scale);
+          padRight = Math.round(padRight * scale);
+        }
+        const padTop = document.body.classList.contains('topbar-hidden') ? 36 : 80;
+        const padBottom = isDesktop ? 56 : Math.min(Math.round(vh * 0.44), 340);
+        const targetZoom = map.getBoundsZoom(b, false, L.point(padLeft + padRight, padTop + padBottom));
+        if (targetZoom >= 11) {
+          map.fitBounds(b, {
+            paddingTopLeft: [padLeft, padTop],
+            paddingBottomRight: [padRight, padBottom],
+            maxZoom: 12,
+            animate: true,
+            duration: 0.65,
+          });
+          return;
+        }
+      }
+    }
+    map.setView([DATA.origin.lat - 0.014, DATA.origin.lon + 0.008], 11.5, { animate: true });
+  }
+
+  let heroLaunching = false;
+
+  function resetHeroSlider() {
+    heroLaunching = false;
+    const slider = $('hero-slider');
+    const thumb = $('hero-slider-thumb');
+    const fill = $('hero-slider-fill');
+    if (slider) slider.classList.remove('dragging', 'launching');
+    if (thumb) thumb.style.transform = '';
+    if (fill) fill.style.width = '';
+  }
+
+  function enterMapFromHero(opts) {
+    const options = opts || {};
+    if (!document.body.classList.contains('hero-active')) return;
+    document.body.classList.remove('hero-active');
+    if (options.preset) {
+      applyHeroPreset(options.preset);
+    }
+    setTimeout(() => {
+      frameIsochronesInViewport();
+      renderMarkers();
+      const shouldShowGuide = options.forceGuide || (options.showGuide !== false && !hasSeenGuideThisSession());
+      if (shouldShowGuide) {
+        openGuideCard();
+      }
+    }, 180);
+  }
+
+  function launchHeroWithGlide(preset) {
+    if (heroLaunching || !document.body.classList.contains('hero-active')) return;
+    heroLaunching = true;
+    const slider = $('hero-slider');
+    const thumb = $('hero-slider-thumb');
+    const fill = $('hero-slider-fill');
+    if (slider && thumb) {
+      const maxX = Math.max(0, slider.clientWidth - thumb.offsetWidth - 12);
+      slider.classList.add('launching');
+      thumb.style.transform = `translateX(${maxX}px)`;
+      if (fill) fill.style.width = `${maxX + thumb.offsetWidth}px`;
+      setTimeout(() => {
+        enterMapFromHero({ showGuide: true, preset });
+        setTimeout(resetHeroSlider, 700);
+      }, 240);
+    } else {
+      enterMapFromHero({ showGuide: true, preset });
+      heroLaunching = false;
+    }
+  }
+
+  function returnToHero() {
+    closeLayersPopover();
+    closeGuideCard(false);
+    resetHeroSlider();
+    document.body.classList.add('hero-active');
+  }
+
+  function wireHeroAndChrome() {
+    // 1. Hero mouse parallax for floating atmospheric questions
+    const hero = $('hero-landing');
+    const qNodes = hero ? Array.from(hero.querySelectorAll('.hero-q')) : [];
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (hero && qNodes.length && !reducedMotion) {
+      let rafId = null;
+      let targetX = 0;
+      let targetY = 0;
+      hero.addEventListener('mousemove', (e) => {
+        if (!document.body.classList.contains('hero-active')) return;
+        const nx = (e.clientX / window.innerWidth - 0.5) * 2;
+        const ny = (e.clientY / window.innerHeight - 0.5) * 2;
+        targetX = nx;
+        targetY = ny;
+        if (rafId) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          qNodes.forEach((node) => {
+            const depth = Number(node.dataset.depth) || 0.7;
+            node.style.setProperty('--px', `${(-targetX * 16 * depth).toFixed(1)}px`);
+            node.style.setProperty('--py', `${(-targetY * 12 * depth).toFixed(1)}px`);
+          });
+        });
+      }, { passive: true });
+    }
+
+    // 2. Hero floating question pills -> enter map with smart context
+    qNodes.forEach((node) => {
+      node.addEventListener('click', () => {
+        launchHeroWithGlide(node.dataset.preset || 'all');
+      });
+    });
+
+    // 3. Hero luminous interactive slider pill (supports BOTH light click & drag-to-slide)
+    const slider = $('hero-slider');
+    const thumb = $('hero-slider-thumb');
+    const fill = $('hero-slider-fill');
+    if (slider && thumb) {
+      let pointerDown = false;
+      let startX = 0;
+      let curX = 0;
+      let moved = false;
+
+      const getMaxX = () => Math.max(0, slider.clientWidth - thumb.offsetWidth - 12);
+
+      slider.addEventListener('pointerdown', (e) => {
+        if (heroLaunching) return;
+        pointerDown = true;
+        moved = false;
+        startX = e.clientX;
+        curX = 0;
+        if (slider.setPointerCapture) {
+          try { slider.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+        }
+      });
+
+      slider.addEventListener('pointermove', (e) => {
+        if (!pointerDown || heroLaunching) return;
+        const dx = e.clientX - startX;
+        if (Math.abs(dx) > 8) {
+          moved = true;
+          slider.classList.add('dragging');
+        }
+        if (!moved) return;
+        const maxX = getMaxX();
+        curX = Math.max(0, Math.min(maxX, dx));
+        thumb.style.transform = `translateX(${curX}px)`;
+        if (fill) fill.style.width = `${curX + thumb.offsetWidth}px`;
+      });
+
+      const finishPointer = () => {
+        if (!pointerDown) return;
+        pointerDown = false;
+        slider.classList.remove('dragging');
+        if (!moved) {
+          // Effortless single click!
+          launchHeroWithGlide(null);
+          return;
+        }
+        const maxX = getMaxX();
+        if (curX >= maxX * 0.36) {
+          launchHeroWithGlide(null);
+        } else {
+          thumb.style.transform = '';
+          if (fill) fill.style.width = '';
+        }
+      };
+
+      slider.addEventListener('pointerup', finishPointer);
+      slider.addEventListener('pointercancel', finishPointer);
+      slider.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          launchHeroWithGlide(null);
+        }
+      });
+    }
+
+    // 4. Wheel down / Swipe up on Hero smoothly enters the map
+    if (hero) {
+      hero.addEventListener('wheel', (e) => {
+        if (!document.body.classList.contains('hero-active')) return;
+        if (e.deltaY > 42) {
+          launchHeroWithGlide(null);
+        }
+      }, { passive: true });
+    }
+
+    const btnHeroSkip = $('btn-hero-skip');
+    if (btnHeroSkip) {
+      btnHeroSkip.addEventListener('click', () => enterMapFromHero({ showGuide: true }));
+    }
+
+    // 5. Hideable Top Navigation Bar & Restore Pill
+    const btnBackHero = $('btn-back-hero');
+    if (btnBackHero) {
+      btnBackHero.addEventListener('click', returnToHero);
+    }
+
+    const btnTopbarHide = $('btn-topbar-hide');
+    if (btnTopbarHide) {
+      btnTopbarHide.addEventListener('click', () => {
+        closeLayersPopover();
+        document.body.classList.add('topbar-hidden');
+      });
+    }
+
+    const btnTopbarShow = $('btn-topbar-show');
+    if (btnTopbarShow) {
+      btnTopbarShow.addEventListener('click', () => {
+        document.body.classList.remove('topbar-hidden');
+      });
+    }
+
+    const btnOpenGuide = $('btn-open-guide');
+    if (btnOpenGuide) {
+      btnOpenGuide.addEventListener('click', () => openGuideCard());
+    }
+
+    const btnTopnavLucky = $('btn-topnav-lucky');
+    if (btnTopnavLucky) {
+      btnTopnavLucky.addEventListener('click', triggerLuckyPick);
+    }
+
+    // 6. Prominent Top-Right Map Legend Card (collapse + restaurants toggle + live hover highlight)
+    const legendCard = $('map-legend');
+    const btnLegendToggle = $('btn-legend-toggle');
+    const legendToggleText = $('legend-toggle-text');
+    if (legendCard && btnLegendToggle) {
+      btnLegendToggle.addEventListener('click', () => {
+        const collapsed = legendCard.classList.toggle('collapsed');
+        btnLegendToggle.setAttribute('aria-expanded', String(!collapsed));
+        if (legendToggleText) legendToggleText.textContent = collapsed ? '展开' : '收起';
+      });
+    }
+
+    const pillRests = $('pill-rests');
+    if (pillRests) {
+      pillRests.addEventListener('click', () => {
+        if (map.hasLayer(restMarkerGroup)) {
+          map.removeLayer(restMarkerGroup);
+        } else {
+          restMarkerGroup.addTo(map);
+        }
+        syncRestsLegendUI();
+      });
+    }
+
+    document.querySelectorAll('.legend-row[data-highlight], .guide-item[data-highlight]').forEach((el) => {
+      const key = el.dataset.highlight;
+      el.addEventListener('mouseenter', () => highlightMapLayer(key));
+      el.addEventListener('mouseleave', () => highlightMapLayer(null));
+      el.addEventListener('focus', () => highlightMapLayer(key));
+      el.addEventListener('blur', () => highlightMapLayer(null));
+    });
+
+    // 7. Interactive Guide Card controls
+    document.querySelectorAll('.guide-item[data-highlight]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const key = el.dataset.highlight;
+        if (key === '30' || key === '60') {
+          const m = Number(key);
+          if (!visibleBands[m]) setBandVisible(m, true);
+          highlightMapLayer(key);
+          const lyr = isoLayers[m];
+          if (lyr && typeof lyr.getBounds === 'function') {
+            const b = lyr.getBounds();
+            if (b && b.isValid()) {
+              const isDesktop = window.innerWidth > 768;
+              map.fitBounds(b, {
+                paddingTopLeft: [isDesktop ? 415 : 30, 84],
+                paddingBottomRight: [isDesktop ? 295 : 30, isDesktop ? 64 : 260],
+                maxZoom: m === 30 ? 13 : 12,
+                animate: true,
+              });
+            }
+          }
+          setTimeout(() => highlightMapLayer(null), 1100);
+        } else if (key === 'rests') {
+          if (!map.hasLayer(restMarkerGroup)) {
+            restMarkerGroup.addTo(map);
+            syncRestsLegendUI();
+          }
+          highlightMapLayer('rests');
+          setTimeout(() => highlightMapLayer(null), 1100);
+        }
+      });
+    });
+
+    const btnGuideClose = $('btn-guide-close');
+    if (btnGuideClose) btnGuideClose.addEventListener('click', () => closeGuideCard(true));
+
+    const btnGuideDismiss = $('btn-guide-dismiss');
+    if (btnGuideDismiss) btnGuideDismiss.addEventListener('click', () => closeGuideCard(true));
+
+    const btnGuideLucky = $('btn-guide-lucky');
+    if (btnGuideLucky) {
+      btnGuideLucky.addEventListener('click', () => {
+        closeGuideCard(true);
+        triggerLuckyPick();
+      });
+    }
+
+    // Optional URL shortcut (?map=1 or #map) to skip splash hero directly
+    if (window.location.search.includes('map=1') || window.location.hash === '#map') {
+      document.body.classList.remove('hero-active');
+      setTimeout(() => {
+        frameIsochronesInViewport();
+        renderMarkers();
+      }, 120);
+    }
+  }
+
   function wireControls() {
     // 1. Drawer collapse / expand
     const drawer = $('drawer');
@@ -3019,17 +3478,7 @@
     // 9. Lucky random restaurant picker
     const btnLucky = $('btn-lucky');
     if (btnLucky) {
-      btnLucky.addEventListener('click', () => {
-        const items = getFilteredRestaurants();
-        if (!items.length) return;
-        let pool = items;
-        if (items.length > 1 && lastLuckyId) {
-          pool = items.filter((r) => r.id !== lastLuckyId);
-        }
-        const pick = pool[Math.floor(Math.random() * pool.length)];
-        lastLuckyId = pick.id;
-        selectRestaurant(pick.id);
-      });
+      btnLucky.addEventListener('click', triggerLuckyPick);
     }
 
     // 10. Top toolbar 30m / 60m quick pills
@@ -3068,6 +3517,7 @@
         } else if (map.hasLayer(group)) {
           map.removeLayer(group);
         }
+        if (id === 'chk-rests') syncRestsLegendUI();
       });
     });
 
@@ -3181,6 +3631,11 @@
           closeLayersPopover();
           return;
         }
+        const guideCard = $('map-guide-card');
+        if (guideCard && !guideCard.classList.contains('hidden')) {
+          closeGuideCard(true);
+          return;
+        }
         const detail = $('view-detail');
         if (detail && !detail.classList.contains('hidden')) {
           showListView(false);
@@ -3219,9 +3674,11 @@
   syncThemeUI();
   setBasemap(isDarkTheme ? 'dark' : 'light');
   syncInitialOverlays();
+  syncRestsLegendUI();
   buildScenarioPopover();
   renderIsochrones(currentScenarioKey);
   updateFilterBadge();
   wireControls();
+  wireHeroAndChrome();
   renderAll();
 })();

@@ -11,8 +11,129 @@ __LEAFLET_CSS__
 __APP_CSS__
   </style>
 </head>
-<body class="theme-light">
+<body class="theme-light hero-active">
+  <!-- Full-Viewport Modern Hero Poster / Splash Experience -->
+  <section id="hero-landing" aria-label="欢迎来到北京公共交通干饭地图">
+    <div class="hero-backdrop" aria-hidden="true">
+      <div class="hero-glow hero-glow-teal"></div>
+      <div class="hero-glow hero-glow-coral"></div>
+      <div class="hero-glow hero-glow-indigo"></div>
+      <div class="hero-grid-overlay"></div>
+      <svg class="hero-rings-svg" viewBox="0 0 1200 800" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+        <path class="hero-contour hero-contour-60" d="M600 110 C780 95, 960 190, 995 365 C1030 530, 895 690, 685 705 C475 720, 275 645, 225 475 C175 305, 345 130, 600 110 Z" />
+        <path class="hero-contour hero-contour-45" d="M600 195 C735 188, 860 265, 882 390 C902 508, 795 612, 635 620 C475 628, 345 555, 322 435 C298 310, 428 205, 600 195 Z" />
+        <path class="hero-contour hero-contour-30" d="M600 280 C685 276, 765 322, 778 400 C792 478, 725 535, 615 540 C505 545, 425 492, 415 415 C405 335, 495 285, 600 280 Z" />
+        <circle class="hero-contour-origin-ring" cx="600" cy="408" r="24" />
+        <circle class="hero-contour-origin-dot" cx="600" cy="408" r="5" />
+      </svg>
+    </div>
+
+    <!-- Floating Atmospheric Questions in 3D Depth Layers (Minimal & Airy) -->
+    <div id="hero-questions" class="hero-questions-stage" aria-label="常见干饭与通勤难题">
+      <button type="button" class="hero-q q-1 depth-near" data-depth="1.05" data-preset="all">开完组会去哪吃？</button>
+      <button type="button" class="hero-q q-2 depth-near" data-depth="1.15" data-preset="within_30">究竟要通勤多久？</button>
+      <button type="button" class="hero-q q-3 depth-mid" data-depth="0.72" data-preset="within_30">半小时能到哪？</button>
+      <button type="button" class="hero-q q-4 depth-mid" data-depth="0.78" data-preset="my_picks">哪家不用踩雷？</button>
+      <button type="button" class="hero-q q-5 depth-far" data-depth="0.45" data-preset="all">地铁还是公交更快？</button>
+      <button type="button" class="hero-q q-6 depth-far" data-depth="0.5" data-preset="new_mall">出站还要走多远？</button>
+    </div>
+
+    <div class="hero-topbar">
+      <span class="hero-brand-minimal">PKU · Eat</span>
+      <button id="btn-hero-skip" class="hero-skip-link" type="button">直接看地图 ↗</button>
+    </div>
+
+    <main class="hero-center">
+      <h1 class="hero-headline">
+        开完组会，<br />
+        去哪<span class="hero-headline-accent">撮一顿</span>？
+      </h1>
+
+      <p class="hero-sub">__ORIGIN_NAME__ · 公共交通美食地图</p>
+
+      <div class="hero-cta-wrap">
+        <div id="hero-slider" class="hero-slider" role="button" tabindex="0" aria-label="去撮一顿，开启干饭地图">
+          <div class="hero-slider-sheen" aria-hidden="true"></div>
+          <div id="hero-slider-fill" class="hero-slider-fill" aria-hidden="true"></div>
+          <div id="hero-slider-thumb" class="hero-slider-thumb" aria-hidden="true">
+            <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4.5 10h11" />
+              <path d="M11 5.5L15.5 10L11 14.5" />
+            </svg>
+          </div>
+          <span class="hero-slider-main">去撮一顿</span>
+          <span class="hero-slider-chevrons" aria-hidden="true">
+            <span>›</span><span>›</span>
+          </span>
+        </div>
+      </div>
+    </main>
+
+    <footer class="hero-poster-dock" aria-label="核心图幅速览">
+      <div class="hero-metric">
+        <span class="hero-metric-dot dot-30" aria-hidden="true"></span>
+        <span>30 分钟圈</span>
+        <strong id="hero-stat-30">-- km²</strong>
+      </div>
+      <span class="hero-metric-sep" aria-hidden="true"></span>
+      <div class="hero-metric">
+        <span class="hero-metric-dot dot-60" aria-hidden="true"></span>
+        <span>60 分钟圈</span>
+        <strong id="hero-stat-60">-- km²</strong>
+      </div>
+      <span class="hero-metric-sep" aria-hidden="true"></span>
+      <div class="hero-metric">
+        <span class="hero-metric-dot dot-rest" aria-hidden="true"></span>
+        <span>精选好馆</span>
+        <strong id="hero-stat-rests">-- 家</strong>
+      </div>
+    </footer>
+  </section>
+
+  <!-- Full-Bleed Interactive Map -->
   <div id="map" class="tile-light" role="region" aria-label="北京公共交通等车程地图"></div>
+
+  <!-- Hideable Top Navigation Bar -->
+  <header id="top-nav" aria-label="顶部导航栏">
+    <div class="topnav-left">
+      <button id="btn-back-hero" class="topnav-brand" type="button" title="返回封面海报">
+        <span class="topnav-brand-dot" aria-hidden="true"></span>
+        <span class="topnav-brand-title">PKU · Eat</span>
+      </button>
+      <span class="topnav-divider" aria-hidden="true"></span>
+      <div class="topnav-origin-meta">
+        <span class="topnav-origin-name">__ORIGIN_NAME__</span>
+        <span class="topnav-mode-tag">步行 · 地铁 · 公交</span>
+      </div>
+    </div>
+
+    <div class="topnav-right" role="toolbar" aria-label="地图主控工具">
+      <button id="btn-open-guide" class="nav-pill nav-pill-guide" type="button" title="查看地图颜色与图例说明">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.25" />
+          <path d="M8 7.25v3.5" />
+          <circle cx="8" cy="4.75" r="0.6" fill="currentColor" stroke="none" />
+        </svg>
+        <span>读图说明</span>
+      </button>
+      <button id="btn-topnav-lucky" class="nav-pill nav-pill-accent" type="button" title="随机推荐一家当前可达餐厅">随便挑</button>
+      <button id="btn-layers" class="nav-pill" type="button" aria-expanded="false" aria-controls="layers-popover">图层与对比</button>
+      <button id="btn-theme" class="nav-pill" type="button" title="切换浅色/深色主题" aria-label="切换主题">深色</button>
+      <button id="btn-topbar-hide" class="nav-icon-btn" type="button" title="隐藏顶边栏" aria-label="隐藏顶边栏">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3.5 10L8 5.5L12.5 10" />
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Subtle Floating Handle to Restore Hidden Top Bar -->
+  <button id="btn-topbar-show" class="topbar-restore-pill" type="button" aria-label="展开顶边栏" title="展开顶边栏">
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3.5 6L8 10.5L12.5 6" />
+    </svg>
+    <span>展开顶栏</span>
+  </button>
 
   <button id="btn-drawer-expand" class="tool-pill" type="button" aria-label="展开列表">展开推荐</button>
 
@@ -20,7 +141,7 @@ __APP_CSS__
     <header id="drawer-header">
       <div class="origin-heading">
         <span class="origin-dot" aria-hidden="true"></span>
-        <h1 class="drawer-title">__ORIGIN_NAME__</h1>
+        <h2 class="drawer-title">__ORIGIN_NAME__</h2>
         <p class="drawer-subtitle">步行 · 地铁 · 公交（不含单车与打车）</p>
       </div>
       <button id="btn-drawer-collapse" class="icon-btn" type="button" title="收起面板" aria-label="收起面板">
@@ -130,12 +251,94 @@ __APP_CSS__
     </div>
   </aside>
 
-  <div id="map-toolbar" role="toolbar" aria-label="地图控制栏">
-    <button id="pill-30" class="tool-pill" type="button" title="显示/隐藏 30 分钟等车程面"><span class="dot-sm" style="background:var(--t30)" aria-hidden="true"></span><span id="pill-30-text">30分</span></button>
-    <button id="pill-60" class="tool-pill" type="button" title="显示/隐藏 60 分钟等车程面"><span class="dot-sm" style="background:var(--t60)" aria-hidden="true"></span><span id="pill-60-text">60分</span></button>
-    <button id="btn-layers" class="tool-pill" type="button" aria-expanded="false" aria-controls="layers-popover">图层与对比</button>
-    <button id="btn-theme" class="tool-pill" type="button" title="切换浅色/深色主题" aria-label="切换主题">深色</button>
-  </div>
+  <!-- Prominent Top-Right Interactive Map Legend Card -->
+  <section id="map-legend" class="map-legend" aria-label="地图颜色与图例说明">
+    <div class="legend-header">
+      <div class="legend-heading">
+        <span class="legend-title">地图图例</span>
+        <span class="legend-subtitle">点击可显隐图层</span>
+      </div>
+      <button id="btn-legend-toggle" class="legend-collapse-btn" type="button" title="收起/展开图例" aria-expanded="true">
+        <span id="legend-toggle-text">收起</span>
+      </button>
+    </div>
+
+    <div id="legend-body" class="legend-body">
+      <button id="pill-30" class="legend-row" type="button" data-highlight="30" title="显示/隐藏 30 分钟等车程面">
+        <span class="legend-area-swatch sw-30" aria-hidden="true"></span>
+        <span class="legend-row-text">
+          <span class="legend-row-title">30 分钟等车程面</span>
+          <span id="pill-30-text" class="legend-row-meta">半小时公交可达</span>
+        </span>
+        <span class="legend-state-dot" aria-hidden="true"></span>
+      </button>
+
+      <button id="pill-60" class="legend-row" type="button" data-highlight="60" title="显示/隐藏 60 分钟等车程面">
+        <span class="legend-area-swatch sw-60" aria-hidden="true"></span>
+        <span class="legend-row-text">
+          <span class="legend-row-title">60 分钟等车程面</span>
+          <span id="pill-60-text" class="legend-row-meta">1 小时公交可达</span>
+        </span>
+        <span class="legend-state-dot" aria-hidden="true"></span>
+      </button>
+
+      <button id="pill-rests" class="legend-row" type="button" data-highlight="rests" title="显示/隐藏精选餐馆与桐胃选标注">
+        <span class="legend-pin-swatch" aria-hidden="true">
+          <span class="lps-dot lps-30"></span>
+          <span class="lps-dot lps-star">★</span>
+        </span>
+        <span class="legend-row-text">
+          <span class="legend-row-title">精选餐馆 &amp; ★ 桐胃选</span>
+          <span id="pill-rests-text" class="legend-row-meta">青点 ≤30分 · 橙点 ≤60分</span>
+        </span>
+        <span class="legend-state-dot" aria-hidden="true"></span>
+      </button>
+
+      <div class="legend-footnote">
+        <span class="legend-origin-dot" aria-hidden="true"></span>
+        <span>红点为起点（__ORIGIN_NAME__），点地图任意处算路</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Post-Entry Interactive "一图看懂" Onboarding Guide Card -->
+  <section id="map-guide-card" class="map-guide-card hidden" role="dialog" aria-labelledby="guide-card-title">
+    <div class="guide-head">
+      <h2 id="guide-card-title" class="guide-title">地图颜色代表什么？</h2>
+      <button id="btn-guide-close" class="icon-btn" type="button" aria-label="关闭读图说明">✕</button>
+    </div>
+
+    <div class="guide-items">
+      <button type="button" class="guide-item" data-highlight="30">
+        <span class="guide-swatch sw-30" aria-hidden="true"><span>30m</span></span>
+        <div class="guide-item-copy">
+          <div class="guide-item-title">青色 · 30 分钟等车程面</div>
+          <div id="guide-area-30" class="guide-item-sub">步行 + 地铁 + 公交半小时可达</div>
+        </div>
+      </button>
+
+      <button type="button" class="guide-item" data-highlight="60">
+        <span class="guide-swatch sw-60" aria-hidden="true"><span>60m</span></span>
+        <div class="guide-item-copy">
+          <div class="guide-item-title">珊瑚色 · 60 分钟等车程面</div>
+          <div id="guide-area-60" class="guide-item-sub">纯公共交通 1 小时可达（不含单车/打车）</div>
+        </div>
+      </button>
+
+      <button type="button" class="guide-item" data-highlight="rests">
+        <span class="guide-swatch sw-rest" aria-hidden="true"><span>★</span></span>
+        <div class="guide-item-copy">
+          <div class="guide-item-title">地图标点 · 精选餐馆 &amp; 桐胃选</div>
+          <div id="guide-rest-count" class="guide-item-sub">青点 ≤30分 · 橙点 ≤60分 · 点击即算换乘</div>
+        </div>
+      </button>
+    </div>
+
+    <div class="guide-footer">
+      <button id="btn-guide-lucky" class="btn-soft" type="button">随便挑一家</button>
+      <button id="btn-guide-dismiss" class="btn-primary" type="button">开始选店</button>
+    </div>
+  </section>
 
   <div id="layers-popover" class="hidden" role="dialog" aria-label="图层与通勤场景">
     <div class="pop-section">
@@ -179,11 +382,8 @@ __APP_CSS__
     <button id="btn-dl-geojson" class="btn-export" type="button">导出当前等车程面 GeoJSON</button>
   </div>
 
-  <div id="map-footer" aria-label="图例与操作提示">
-    <span class="footer-item"><span class="dot-sm" style="background:var(--t30)" aria-hidden="true"></span> 30分内</span>
-    <span class="footer-item"><span class="dot-sm" style="background:var(--t60)" aria-hidden="true"></span> 60分内</span>
-    <span class="footer-sep" aria-hidden="true">｜</span>
-    <span>点击地图任意点测算路线</span>
+  <div id="map-footer" aria-label="快捷操作提示">
+    <span>点击地图任意位置测算公交路线</span>
   </div>
 
   <div id="map-pick-banner" class="map-pick-banner hidden" role="status">
