@@ -20,6 +20,7 @@ from typing import Dict, List
 
 
 COLLECTION_META: Dict[str, Dict[str, str]] = {
+    "my_picks": {"label": "桐胃选", "desc": "亲自品鉴并收录进高德收藏夹的北京美食实测清单，支持精确通勤算路与本地管理"},
     "hidden_gem": {"label": "宝藏小馆", "desc": "社区苍蝇馆子与胡同口碑店，靠锅气不靠买榜"},
     "liaison": {"label": "驻京办神店", "desc": "各省市驻京办食堂/餐厅，地道空运无商业水分"},
     "old_beijing": {"label": "老北京烟火", "desc": "铜锅涮肉、羊蝎子、炙子烤肉、果木烤鸭与老字号"},

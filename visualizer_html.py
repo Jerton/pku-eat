@@ -154,6 +154,7 @@ def build_interactive_html(
     reachable_stations: List[Dict[str, Any]],
     output_path: Path,
     live_server: bool = False,
+    my_picks_results: List[Dict[str, Any]] | None = None,
 ) -> Path:
     """Assemble self-contained interactive HTML from ui/{template.html,styles.css,app.js} + inline Leaflet."""
     leaflet_js = (ASSETS_DIR / "leaflet.min.js").read_text(encoding="utf-8")
@@ -176,6 +177,19 @@ def build_interactive_html(
     for r in restaurant_results:
         glat, glon = wgs84_to_gcj02(r["lat"], r["lon"])
         rests_gcj.append(
+            {
+                **r,
+                "lat": round(glat, 6),
+                "lon": round(glon, 6),
+                "route": {**r["route"], "legs": _convert_legs_to_gcj(r["route"]["legs"])},
+                "offpeak_route": None,
+            }
+        )
+
+    my_picks_gcj = []
+    for r in (my_picks_results or []):
+        glat, glon = wgs84_to_gcj02(r["lat"], r["lon"])
+        my_picks_gcj.append(
             {
                 **r,
                 "lat": round(glat, 6),
@@ -230,6 +244,7 @@ def build_interactive_html(
         "bus_anchors": _sample_reachable_bus_anchors_gcj(primary_solver),
         "collections": COLLECTION_META,
         "restaurants": rests_gcj,
+        "my_picks": my_picks_gcj,
         "dining": hubs_gcj,
         "malls": malls_gcj,
         "osm_restaurants": osm_rests_gcj,

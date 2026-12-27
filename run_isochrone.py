@@ -21,12 +21,14 @@ from typing import Any, Dict, Tuple
 from data_fetcher import DATA_DIR, fetch_all
 from dining_analyzer import (
     evaluate_dining_hubs,
+    evaluate_my_picks,
     evaluate_osm_malls,
     evaluate_osm_restaurants,
     evaluate_restaurants,
     format_restaurants_markdown,
 )
 from geo_utils import PKU_EAST_GATE_WGS84, gcj02_to_wgs84, wgs84_to_gcj02
+from import_amap_favorites import MY_RESTAURANTS_PATH
 from isochrone_engine import IsochroneSolver
 from transit_config import ALLOWED_MODES, FORBIDDEN_MODES
 from transit_graph import BeijingTransitGraph
@@ -77,6 +79,7 @@ def run_pipeline(
     output_dir: Path = OUTPUT_DIR,
     prefix: str = "pku_east_gate",
     live_server: bool = False,
+    my_picks_path: Path = MY_RESTAURANTS_PATH,
 ) -> Dict[str, Any]:
     """Execute full multimodal isochrone calculation, real restaurant routing, and visualization."""
     t_start = time.perf_counter()
@@ -143,8 +146,9 @@ def run_pipeline(
     primary_solver = solvers[primary_key]
     offpeak_solver = solvers["offpeak_all"]
 
-    # Evaluate 40 real 2025/2026 restaurants, commercial hubs, OSM malls, OSM nearby restaurants & subway stations
+    # Evaluate curated restaurants, personal Amap picks, commercial hubs, OSM malls & subway stations
     restaurant_results = evaluate_restaurants(primary_solver, offpeak_solver=offpeak_solver)
+    my_picks_results = evaluate_my_picks(primary_solver, offpeak_solver=offpeak_solver, my_picks_path=my_picks_path)
     dining_results = evaluate_dining_hubs(primary_solver, offpeak_solver=offpeak_solver)
     osm_malls = evaluate_osm_malls(primary_solver, max_minutes=65.0)
     osm_restaurants = evaluate_osm_restaurants(primary_solver, max_minutes=35.0, limit=250)
@@ -158,6 +162,7 @@ def run_pipeline(
     peak_geo_path = output_dir / f"{prefix}_isochrone_peak.geojson"
     offpeak_geo_path = output_dir / f"{prefix}_isochrone_offpeak.geojson"
     rest_json_path = output_dir / "restaurants_tonight.json"
+    my_picks_json_path = output_dir / "my_picks.json"
     rest_md_path = output_dir / "restaurants_tonight.md"
     dining_json_path = output_dir / "dining_recommendations.json"
     stations_json_path = output_dir / "reachable_stations.json"
@@ -167,6 +172,7 @@ def run_pipeline(
     peak_geo_path.write_text(json.dumps(scenarios_payload["peak_all"]["geojson"], ensure_ascii=False, indent=2), encoding="utf-8")
     offpeak_geo_path.write_text(json.dumps(scenarios_payload["offpeak_all"]["geojson"], ensure_ascii=False, indent=2), encoding="utf-8")
     rest_json_path.write_text(json.dumps(restaurant_results, ensure_ascii=False, indent=2), encoding="utf-8")
+    my_picks_json_path.write_text(json.dumps(my_picks_results, ensure_ascii=False, indent=2), encoding="utf-8")
     rest_md = format_restaurants_markdown(restaurant_results)
     rest_md_path.write_text(rest_md, encoding="utf-8")
     dining_json_path.write_text(json.dumps(dining_results, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -182,6 +188,7 @@ def run_pipeline(
         primary_key=primary_key,
         primary_solver=primary_solver,
         restaurant_results=restaurant_results,
+        my_picks_results=my_picks_results,
         dining_results=dining_results,
         osm_malls=osm_malls,
         osm_restaurants=osm_restaurants,
@@ -200,6 +207,10 @@ def run_pipeline(
     print(f"\n=== 汇总结果（总耗时 {elapsed:.2f}s）===")
     print(f"可达地铁站：30分钟内 {n_st_30} 座 ｜ 60分钟内 {n_st_60} 座（全网共 411 座）")
     print(f"精选真实餐厅（2025/2026 点评必吃榜 & 新店）：30分钟内 {n_r_30} 家 ｜ 60分钟内 {n_r_60} 家（共 {len(restaurant_results)} 家）")
+    if my_picks_results:
+        n_my_30 = sum(1 for r in my_picks_results if r["bucket"] == "within_30")
+        n_my_60 = sum(1 for r in my_picks_results if r["bucket"] in ("within_30", "within_60"))
+        print(f"我的精选餐厅（高德收藏夹导入）：30分钟内 {n_my_30} 家 ｜ 60分钟内 {n_my_60} 家（共 {len(my_picks_results)} 家）")
     print(f"额外加载 OSM 35分钟内周边真实餐厅：{len(osm_restaurants)} 家 ｜ 商场：{len(osm_malls)} 座")
     print("\n输出文件：")
     print(f"  - 交互式地图 HTML : {html_path}（内联 Leaflet + 国内高德底图 + 离线兜底）")
@@ -211,6 +222,7 @@ def run_pipeline(
         "primary_solver": primary_solver,
         "scenarios": scenarios_payload,
         "restaurants": restaurant_results,
+        "my_picks": my_picks_results,
         "dining": dining_results,
         "stations": reachable_stations,
         "html_path": html_path,
@@ -223,12 +235,12 @@ def start_live_server(solver: IsochroneSolver, html_path: Path, port: int = 8765
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=str(html_path.parent), **kwargs)
+            super().__init__(*args, directory=str(PROJECT_DIR), **kwargs)
 
         def do_GET(self) -> None:  # noqa: N802
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path in ("/", "/index.html"):
-                self.path = "/" + html_path.name
+                self.path = "/index.html"
                 return super().do_GET()
             if parsed.path == "/api/route":
                 qs = urllib.parse.parse_qs(parsed.query)
@@ -307,6 +319,7 @@ def main() -> None:
     parser.add_argument("--serve", action="store_true", help="启动本地 HTTP 实时算路服务")
     parser.add_argument("--port", type=int, default=8765, help="--serve 监听端口")
     parser.add_argument("--query-dest", type=str, default=None, help="单点查询 'lat,lon' 路线")
+    parser.add_argument("--my-picks", type=Path, default=MY_RESTAURANTS_PATH, help="个人精选餐厅 JSON 路径（默认 my_restaurants.json）")
     args = parser.parse_args()
 
     if args.refresh_data or not (DATA_DIR / "beijing_subway_amap.json").exists():
@@ -338,6 +351,7 @@ def main() -> None:
         grid_step_m=args.grid_step,
         prefix=prefix,
         live_server=args.serve,
+        my_picks_path=args.my_picks,
     )
 
     if args.query_dest:

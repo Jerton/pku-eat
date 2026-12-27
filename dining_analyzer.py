@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from data_fetcher import DATA_DIR
 from dining_spots import BEIJING_DINING_HUBS, DiningHub
+from import_amap_favorites import MY_RESTAURANTS_PATH, load_my_restaurants_wgs84
 from isochrone_engine import IsochroneSolver, RouteResult
 from restaurants_db import BEIJING_RESTAURANTS, COLLECTION_META, Restaurant
 
@@ -69,6 +70,49 @@ def evaluate_restaurants(
         results.append(
             {
                 **asdict(rest),
+                "bucket": bucket,
+                "bucket_zh": bucket_zh,
+                "minutes": r.total_min,
+                "offpeak_minutes": r_off.total_min if r_off is not None else None,
+                "route": _serialize_route(r),
+                "offpeak_route": _serialize_route(r_off) if r_off is not None else None,
+            }
+        )
+    results.sort(key=lambda x: x["minutes"])
+    return results
+
+
+def evaluate_my_picks(
+    solver: IsochroneSolver,
+    offpeak_solver: Optional[IsochroneSolver] = None,
+    my_picks_path: Path = MY_RESTAURANTS_PATH,
+) -> List[Dict[str, Any]]:
+    """Compute exact transit routes for user-curated restaurants imported from Amap favorites."""
+    items = load_my_restaurants_wgs84(my_picks_path)
+    results: List[Dict[str, Any]] = []
+    for item in items:
+        r = solver.route_to_point(item["lat"], item["lon"], target_name=item["name"])
+        r_off = (
+            offpeak_solver.route_to_point(item["lat"], item["lon"], target_name=item["name"])
+            if offpeak_solver is not None
+            else None
+        )
+        if r.total_min <= 30.0:
+            bucket = "within_30"
+            bucket_zh = "30分钟内速达"
+        elif r.total_min <= 60.0:
+            bucket = "within_60"
+            bucket_zh = "30-60分钟可达"
+        else:
+            bucket = "over_60"
+            bucket_zh = "超过60分钟"
+
+        results.append(
+            {
+                **item,
+                "collection": "my_picks",
+                "is_user_pick": True,
+                "source_origin": "baked",
                 "bucket": bucket,
                 "bucket_zh": bucket_zh,
                 "minutes": r.total_min,

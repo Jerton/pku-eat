@@ -39,6 +39,28 @@
   // Screen-space collision box for labeled restaurant pills (padded)
   const PILL_BOX_W = 116;
   const PILL_BOX_H = 30;
+  const PICKS_STORAGE_KEY = 'pku_eat_my_picks_v1';
+
+  const BEIJING_DISTRICTS = [
+    '海淀', '朝阳', '西城', '东城', '丰台', '石景山', '通州', '昌平',
+    '大兴', '顺义', '房山', '门头沟', '怀柔', '平谷', '密云', '延庆',
+  ];
+
+  const CUISINE_KEYWORDS = [
+    ['铜锅涮肉/羊蝎子', ['涮肉', '铜锅', '羊蝎子', '羊肉', '清真', '涮锅']],
+    ['北京烤鸭/京菜', ['烤鸭', '京菜', '老北京', '炸酱面', '卤煮', '爆肚', '门钉肉饼', '驴肉火烧', '炙子', '京味']],
+    ['地方菜/川湘鄂', ['川菜', '湘菜', '湖北', '藕汤', '贵州', '酸汤', '螺蛳粉', '小龙虾', '江湖菜', '冒菜', '串串', '粉面', '面馆', '米线']],
+    ['新疆/云南/西北菜', ['新疆', '云南', '西北', '西藏', '藏餐', '大盘鸡', '手抓', '烤包子', '拉面', '肉夹馍', '青海', '甘肃', '内蒙']],
+    ['烤肉/烧烤', ['烤肉', '烧烤', '烤串', '烤鱼', '炭火', '烤羊']],
+    ['火锅/海鲜锅', ['火锅', '麻辣烫', '潮汕牛肉', '打边炉', '海鲜锅', '寿喜烧']],
+    ['韩餐/日料/东南亚', ['韩', '烤五花', '部队锅', '日料', '寿司', '居酒屋', '烧鸟', '泰', '越南', '东南亚', '冬阴功', '咖喱']],
+    ['江浙/粤菜/西餐', ['粤菜', '茶餐厅', '早茶', '顺德', '潮汕', '江浙', '本帮', '杭帮', '宁波', '淮扬', '西餐', '牛排', '披萨', '汉堡', 'bistro', '咖啡', '烘焙', '意面']],
+  ];
+
+  const ALL_ANCHORS = [
+    ...(DATA.reachable_stations || []).map((s) => ({ ...s, kind: 'subway' })),
+    ...(DATA.bus_anchors || []).map((b) => ({ ...b, kind: 'bus' })),
+  ];
 
   // =========================================================================
   // Application State
@@ -51,7 +73,7 @@
 
   let browseMode = 'restaurants'; // 'restaurants' | 'hubs' | 'stations'
   let timeBucket = 'all';         // 'all' | 'within_30' | 'within_60'
-  let collectionFilter = 'all';   // 'all' | 'hidden_gem' | 'liaison' | 'old_beijing' | 'new_mall' | 'global_spicy' | 'splurge'
+  let collectionFilter = 'all';   // 'all' | 'my_picks' | 'hidden_gem' | 'liaison' | 'old_beijing' | 'new_mall' | 'global_spicy' | 'splurge'
   let cuisineFilter = 'all';
   let priceFilter = 'all';
   let searchQuery = '';
@@ -62,9 +84,43 @@
   let currentBasemap = 'light'; // 'light' | 'dark' | 'sat' | 'offline'
   let isDarkTheme = document.body.classList.contains('theme-dark');
   let activeRouteData = null; // cached for crisp re-styling on theme toggle
+  let mapPickMode = false;
+  let pendingFileText = null;
+  let pendingFileName = '';
+  let pendingFileRecords = [];
+  let pendingPasteRecords = [];
+  let toastTimer = null;
 
   // Marker registry for instant 0ms hover promotion from sidebar cards
   const restMarkerRegistry = new Map();
+  const customRouteCache = new Map();
+
+  function loadUserPicks() {
+    const empty = { starredIds: [], hiddenBakedIds: [], customItems: [], bakedEdits: {} };
+    try {
+      const raw = window.localStorage.getItem(PICKS_STORAGE_KEY);
+      if (!raw) return empty;
+      const parsed = JSON.parse(raw);
+      return {
+        starredIds: Array.isArray(parsed.starredIds) ? parsed.starredIds : [],
+        hiddenBakedIds: Array.isArray(parsed.hiddenBakedIds) ? parsed.hiddenBakedIds : [],
+        customItems: Array.isArray(parsed.customItems) ? parsed.customItems : [],
+        bakedEdits: parsed.bakedEdits && typeof parsed.bakedEdits === 'object' ? parsed.bakedEdits : {},
+      };
+    } catch (_) {
+      return empty;
+    }
+  }
+
+  let userPicks = loadUserPicks();
+
+  function saveUserPicks() {
+    try {
+      window.localStorage.setItem(PICKS_STORAGE_KEY, JSON.stringify(userPicks));
+    } catch (_) {
+      // Ignore storage quota or private-mode failures gracefully
+    }
+  }
 
   // =========================================================================
   // Utility Helpers
@@ -162,6 +218,532 @@
     const a = Math.sin(dLat / 2) ** 2 +
       Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) ** 2;
     return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+
+  function showToast(message) {
+    const el = $('toast');
+    if (!el) return;
+    el.textContent = message;
+    el.classList.remove('hidden');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      el.classList.add('hidden');
+    }, 2800);
+  }
+
+  // WGS-84 -> GCJ-02 transform for importing GeoJSON / GPS KML coordinates accurately onto Amap
+  function wgs84ToGcj02(lat, lon) {
+    if (lon < 72.004 || lon > 137.8347 || lat < 0.8293 || lat > 55.8271) return [lat, lon];
+    const pi = Math.PI;
+    const a = 6378245.0;
+    const ee = 0.00669342162296594323;
+    const x = lon - 105.0;
+    const y = lat - 35.0;
+    let dLat = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+    dLat += (20.0 * Math.sin(6.0 * x * pi) + 20.0 * Math.sin(2.0 * x * pi)) * 2.0 / 3.0;
+    dLat += (20.0 * Math.sin(y * pi) + 40.0 * Math.sin(y / 3.0 * pi)) * 2.0 / 3.0;
+    dLat += (160.0 * Math.sin(y / 12.0 * pi) + 320.0 * Math.sin(y * pi / 30.0)) * 2.0 / 3.0;
+    let dLon = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+    dLon += (20.0 * Math.sin(6.0 * x * pi) + 20.0 * Math.sin(2.0 * x * pi)) * 2.0 / 3.0;
+    dLon += (20.0 * Math.sin(x * pi) + 40.0 * Math.sin(x / 3.0 * pi)) * 2.0 / 3.0;
+    dLon += (150.0 * Math.sin(x / 12.0 * pi) + 300.0 * Math.sin(x / 30.0 * pi)) * 2.0 / 3.0;
+    const radLat = (lat / 180.0) * pi;
+    let magic = Math.sin(radLat);
+    magic = 1 - ee * magic * magic;
+    const sqrtMagic = Math.sqrt(magic);
+    dLat = (dLat * 180.0) / (((a * (1 - ee)) / (magic * sqrtMagic)) * pi);
+    dLon = (dLon * 180.0) / ((a / sqrtMagic) * Math.cos(radLat) * pi);
+    return [lat + dLat, lon + dLon];
+  }
+
+  function isValidChinaCoord(lat, lon) {
+    return Number.isFinite(lat) && Number.isFinite(lon) && lat >= 3 && lat <= 55 && lon >= 72 && lon <= 138;
+  }
+
+  function isInBeijing(lat, lon) {
+    return lat >= 39.4 && lat <= 41.1 && lon >= 115.4 && lon <= 117.55;
+  }
+
+  function parseCoordPair(val) {
+    if (val == null || val === '') return null;
+    let a;
+    let b;
+    if (Array.isArray(val) && val.length >= 2) {
+      a = Number(val[0]);
+      b = Number(val[1]);
+    } else if (typeof val === 'string') {
+      const parts = val.trim().split(/[,，;\s]+/).filter(Boolean);
+      if (parts.length < 2) return null;
+      a = Number(parts[0]);
+      b = Number(parts[1]);
+    } else {
+      return null;
+    }
+    if (isValidChinaCoord(b, a)) return [b, a];
+    if (isValidChinaCoord(a, b)) return [a, b];
+    return null;
+  }
+
+  function inferDistrictFromText(text) {
+    const s = String(text || '');
+    for (let i = 0; i < BEIJING_DISTRICTS.length; i += 1) {
+      if (s.includes(BEIJING_DISTRICTS[i])) return BEIJING_DISTRICTS[i];
+    }
+    return '';
+  }
+
+  function inferCuisineFromText(name, extra) {
+    const hay = `${name || ''} ${extra || ''}`.toLowerCase();
+    for (let i = 0; i < CUISINE_KEYWORDS.length; i += 1) {
+      const [cuisine, kws] = CUISINE_KEYWORDS[i];
+      if (kws.some((kw) => hay.includes(kw.toLowerCase()))) return cuisine;
+    }
+    return '自选风味';
+  }
+
+  function makePickId(name, lat, lon, amapPoiId) {
+    const seed = amapPoiId ? `poi:${amapPoiId}` : `loc:${name}:${lat.toFixed(4)}:${lon.toFixed(4)}`;
+    let hash = 2166136261;
+    for (let i = 0; i < seed.length; i += 1) {
+      hash ^= seed.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return 'my_' + (hash >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function computeClientRoute(lat, lng, targetName) {
+    const walkSpeed = Number(DATA.walk_speed_mps) || 1.2;
+    const walkDetour = Number(DATA.walk_detour) || 1.26;
+    const vEff = (walkSpeed * 60) / walkDetour;
+
+    const directDist = haversineM(DATA.origin.lat, DATA.origin.lon, lat, lng);
+    let bestT = directDist / vEff;
+    let bestAnchor = null;
+    let bestWalkM = directDist * walkDetour;
+    let bestWalkMin = bestT;
+
+    for (let i = 0; i < ALL_ANCHORS.length; i += 1) {
+      const anc = ALL_ANCHORS[i];
+      if (anc.minutes >= bestT) continue;
+      const d = haversineM(anc.lat, anc.lon, lat, lng);
+      if (d > 3800) continue;
+      const wMin = d / vEff;
+      const tot = anc.minutes + wMin;
+      if (tot < bestT) {
+        bestT = tot;
+        bestAnchor = anc;
+        bestWalkM = d * walkDetour;
+        bestWalkMin = wMin;
+      }
+    }
+
+    let legs = [];
+    let modeCat = '纯步行';
+    let summary = `直接步行约 ${Math.round(bestWalkM)}m`;
+
+    if (!bestAnchor) {
+      legs = [{
+        mode: 'walk',
+        title: `步行约 ${Math.round(bestWalkM)}m（${bestT.toFixed(1)}分）直达`,
+        duration_min: Number(bestT.toFixed(1)),
+        distance_m: Math.round(bestWalkM),
+        to_name: targetName || '目的地',
+        color: '#64748B',
+        coords: [[DATA.origin.lat, DATA.origin.lon], [lat, lng]],
+      }];
+    } else {
+      legs = [...(bestAnchor.legs || [])];
+      modeCat = bestAnchor.mode || '公共交通';
+      summary = bestAnchor.summary || '';
+      if (bestWalkM >= 25) {
+        legs.push({
+          mode: 'walk',
+          title: `出站步行约 ${Math.round(bestWalkM)}m（${bestWalkMin.toFixed(1)}分）到达${targetName || '目的地'}`,
+          duration_min: Number(bestWalkMin.toFixed(1)),
+          distance_m: Math.round(bestWalkM),
+          to_name: targetName || '目的地',
+          color: '#64748B',
+          coords: [[bestAnchor.lat, bestAnchor.lon], [lat, lng]],
+        });
+      }
+    }
+
+    const totalMin = Number(bestT.toFixed(1));
+    const stats = deriveRouteStats(legs);
+    return {
+      total_min: totalMin,
+      bucket: bucketOfMinutes(totalMin),
+      mode_category: modeCat,
+      walk_min: Number(stats.walkMin.toFixed(1)),
+      walk_dist_m: Math.round(stats.walkDistM),
+      transfer_count: stats.transfers,
+      summary_zh: summary,
+      legs,
+      bestAnchor,
+      bestWalkM,
+    };
+  }
+
+  function normalizeClientPick(raw, defaultCrs, defaultFolder) {
+    if (!raw || typeof raw !== 'object') return null;
+    const nameKeys = ['name', 'custom_name', 'common_name', 'title', 'poi_name', 'poiName', '名称', '店名', '标题', '地点'];
+    let name = '';
+    for (let i = 0; i < nameKeys.length; i += 1) {
+      const v = raw[nameKeys[i]];
+      if (v != null && String(v).trim()) {
+        name = String(v).trim();
+        break;
+      }
+    }
+    if (!name) return null;
+
+    let coord = null;
+    if (raw.geometry && typeof raw.geometry === 'object') {
+      const gpt = raw.geometry.point;
+      if (gpt && typeof gpt === 'object' && gpt.lat != null && (gpt.lng != null || gpt.lon != null)) {
+        const gLatV = Number(gpt.lat);
+        const gLonV = Number(gpt.lng != null ? gpt.lng : gpt.lon);
+        if (isValidChinaCoord(gLatV, gLonV)) coord = [gLatV, gLonV];
+      } else if (raw.geometry.coordinates != null) {
+        coord = parseCoordPair(raw.geometry.coordinates);
+      }
+    }
+    if (!coord) {
+      const locKeys = ['location', 'lnglat', 'coord', 'coords', 'point', 'position', '经纬度', '坐标'];
+      for (let i = 0; i < locKeys.length; i += 1) {
+        if (raw[locKeys[i]] != null && raw[locKeys[i]] !== '') {
+          coord = parseCoordPair(raw[locKeys[i]]);
+          if (coord) break;
+        }
+      }
+    }
+    if (!coord) {
+      const latKeys = ['lat', 'latitude', 'pointy', 'y', 'gcj_lat', '纬度'];
+      const lonKeys = ['lon', 'lng', 'longitude', 'pointx', 'x', 'gcj_lon', '经度'];
+      let rLat = null;
+      let rLon = null;
+      for (let i = 0; i < latKeys.length; i += 1) {
+        if (raw[latKeys[i]] != null && raw[latKeys[i]] !== '') { rLat = Number(raw[latKeys[i]]); break; }
+      }
+      for (let i = 0; i < lonKeys.length; i += 1) {
+        if (raw[lonKeys[i]] != null && raw[lonKeys[i]] !== '') { rLon = Number(raw[lonKeys[i]]); break; }
+      }
+      if (rLat != null && rLon != null) {
+        if (isValidChinaCoord(rLat, rLon)) coord = [rLat, rLon];
+        else if (isValidChinaCoord(rLon, rLat)) coord = [rLon, rLat];
+      }
+    }
+    if (!coord) return null;
+
+    const crs = String(raw.crs || raw['坐标系'] || defaultCrs || 'gcj02').trim().toLowerCase();
+    const [gLat, gLon] = (crs === 'wgs84' || crs === 'wgs-84' || crs === 'gps')
+      ? wgs84ToGcj02(coord[0], coord[1])
+      : coord;
+
+    const pickStr = (keys, fallback = '') => {
+      for (let i = 0; i < keys.length; i += 1) {
+        const v = raw[keys[i]];
+        if (v != null && String(v).trim()) return String(v).trim();
+      }
+      return fallback;
+    };
+
+    const address = pickStr(['address', 'custom_address', 'addr', 'formatted_address', '地址', '详细地址', '位置']);
+    let folder = pickStr(['folder', 'folder_name', 'group', 'tag', '收藏夹', '分组', '标签'], defaultFolder || '');
+    if (!folder && Array.isArray(raw.tags)) {
+      const cleanTags = raw.tags.map((t) => String(t || '').trim()).filter(Boolean);
+      if (cleanTags.length) folder = cleanTags.slice(0, 2).join(' / ');
+    }
+    let amapPoiId = pickStr(['amap_poi_id', 'poiid', 'poi_id', 'poiId', 'amap_id']);
+    if (!amapPoiId && /^B[0-9A-Z]{8,}$/.test(String(raw.id || '').trim())) {
+      amapPoiId = String(raw.id).trim();
+    }
+    const district = pickStr(['district', 'adname', '区', '行政区']).replace(/区$/, '') || inferDistrictFromText(`${address} ${name}`);
+    const area = pickStr(['area', 'business_area', '商圈']) || (district ? `${district}区` : (address ? address.slice(0, 18) : (folder || '高德收藏')));
+    const cuisine = pickStr(['cuisine', '菜系']) || inferCuisineFromText(name, `${raw.type || ''} ${raw.category || ''} ${folder} ${raw.must_order || ''}`);
+    let highlight = pickStr(['highlight', 'note', 'comment', 'remark', 'memo', 'description', '备注', '推荐理由']);
+    if (!highlight && address) highlight = `地址：${address}`;
+    else if (highlight && address && !highlight.includes(address)) highlight = `${highlight}（地址：${address}）`;
+    const mustOrder = pickStr(['must_order', 'dishes', '招牌菜', '必点']);
+    const priceRaw = pickStr(['avg_price', 'cost', 'price', '人均', '消费']);
+    const priceMatch = priceRaw.match(/\d+/);
+    const avgPrice = priceMatch ? parseInt(priceMatch[0], 10) : 0;
+    const badge = pickStr(['badge']) || folder || '高德收藏';
+    const sourceNote = pickStr(['source_note']) || (folder ? `高德收藏夹 · ${folder}` : '来自我的精选 / 高德收藏');
+    const id = (String(raw.id || '').startsWith('my_') || String(raw.id || '').startsWith('tasted_'))
+      ? String(raw.id)
+      : makePickId(name, gLat, gLon, amapPoiId);
+
+    return {
+      id,
+      name,
+      lat: Number(gLat.toFixed(6)),
+      lon: Number(gLon.toFixed(6)),
+      crs: 'gcj02',
+      area,
+      district: district || '北京',
+      cuisine,
+      badge,
+      avg_price: avgPrice,
+      must_order: mustOrder,
+      highlight,
+      address,
+      folder,
+      amap_poi_id: amapPoiId,
+      source_note: sourceNote,
+      collection: 'my_picks',
+      is_user_pick: true,
+    };
+  }
+
+  function parseJsonImport(data, defaultCrs) {
+    const out = [];
+    const rootCrs = (data && typeof data === 'object' && String(data.format || '').toLowerCase() === 'mapbridge')
+      ? 'wgs84'
+      : defaultCrs;
+    const visit = (node, curFolder, curCrs) => {
+      if (Array.isArray(node)) {
+        node.forEach((it) => visit(it, curFolder, curCrs));
+        return;
+      }
+      if (!node || typeof node !== 'object') return;
+      if (node.kind && !['poi', 'place', 'point', 'marker'].includes(String(node.kind).toLowerCase())) return;
+      if (node.type === 'FeatureCollection' && Array.isArray(node.features)) {
+        const gjCrs = node.crs || (curCrs === 'auto' ? 'wgs84' : curCrs);
+        node.features.forEach((feat) => {
+          if (!feat || typeof feat !== 'object') return;
+          const props = { ...(feat.properties || {}) };
+          if (feat.geometry && feat.geometry.type === 'Point' && Array.isArray(feat.geometry.coordinates)) {
+            if (!props.location) props.location = feat.geometry.coordinates;
+          }
+          const rec = normalizeClientPick(props, gjCrs, curFolder);
+          if (rec) out.push(rec);
+        });
+        return;
+      }
+
+      let nextFolder = curFolder;
+      ['folder_name', 'folderName', 'groupName', 'group_name'].forEach((fk) => {
+        if (typeof node[fk] === 'string' && node[fk].trim()) nextFolder = node[fk].trim();
+      });
+      if (typeof node.name === 'string' && ['items', 'pois', 'list', 'places'].some((k) => Array.isArray(node[k]))) {
+        nextFolder = node.name.trim();
+      }
+
+      const cKeys = ['items', 'pois', 'list', 'favorites', 'bookmarks', 'places', 'folders', 'groups', 'records', 'results'];
+      let hasContainer = false;
+      cKeys.forEach((ck) => {
+        if (Array.isArray(node[ck])) {
+          hasContainer = true;
+          visit(node[ck], nextFolder, curCrs);
+        }
+      });
+      if (node.data && typeof node.data === 'object') {
+        hasContainer = true;
+        visit(node.data, nextFolder, curCrs);
+      }
+      if (hasContainer) return;
+
+      const rec = normalizeClientPick(node, curCrs === 'auto' ? 'gcj02' : curCrs, nextFolder);
+      if (rec) out.push(rec);
+    };
+    visit(data, '', rootCrs);
+    return out;
+  }
+
+  function parseCsvRow(line, sep) {
+    const out = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') { cur += '"'; i += 1; }
+        else inQuotes = !inQuotes;
+      } else if (ch === sep && !inQuotes) {
+        out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  }
+
+  function parseCsvImport(text, defaultCrs) {
+    const cleaned = String(text || '').replace(/^\uFEFF/, '').trim();
+    const lines = cleaned.split(/\r?\n/).filter((l) => l.trim());
+    if (lines.length < 2) return [];
+    const sep = lines[0].includes('\t') && !lines[0].includes(',') ? '\t' : ',';
+    const headers = parseCsvRow(lines[0], sep);
+    const crsEff = defaultCrs === 'auto' ? 'gcj02' : defaultCrs;
+    const out = [];
+    for (let i = 1; i < lines.length; i += 1) {
+      const cols = parseCsvRow(lines[i], sep);
+      const row = {};
+      headers.forEach((h, idx) => {
+        if (h) row[h] = cols[idx] || '';
+      });
+      const rec = normalizeClientPick(row, crsEff, '');
+      if (rec) out.push(rec);
+    }
+    return out;
+  }
+
+  function parseKmlImport(text, defaultCrs) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(text, 'text/xml');
+    if (doc.querySelector('parsererror')) return [];
+    const crsEff = defaultCrs === 'auto' ? 'gcj02' : defaultCrs;
+    const out = [];
+
+    const childText = (el, tag) => {
+      for (let i = 0; i < el.children.length; i += 1) {
+        if (el.children[i].localName === tag) return (el.children[i].textContent || '').trim();
+      }
+      return '';
+    };
+
+    const walk = (el, folder) => {
+      const tag = el.localName;
+      if (tag === 'Folder' || tag === 'Document') {
+        const fn = childText(el, 'name');
+        const nextF = tag === 'Folder' && fn ? fn : folder;
+        Array.from(el.children).forEach((ch) => walk(ch, nextF));
+        return;
+      }
+      if (tag === 'Placemark') {
+        const name = childText(el, 'name');
+        const desc = childText(el, 'description').replace(/<[^>]+>/g, ' ').trim();
+        const addr = childText(el, 'address');
+        const coordEl = el.getElementsByTagNameNS('*', 'coordinates')[0];
+        const coordsTxt = coordEl ? (coordEl.textContent || '').trim().split(/\s+/)[0] : '';
+        const rec = normalizeClientPick({
+          name,
+          location: coordsTxt,
+          address: addr,
+          description: desc,
+          folder,
+        }, crsEff, folder);
+        if (rec) out.push(rec);
+        return;
+      }
+      Array.from(el.children).forEach((ch) => walk(ch, folder));
+    };
+
+    if (doc.documentElement) walk(doc.documentElement, '');
+    return out;
+  }
+
+  function isAmapFolderLandingUrl(text) {
+    return (text.includes('2020CommonLanding') || text.includes('favorites_FavoriteFolder'))
+      && (text.includes('ajx_favorites') || text.includes('ugcId'));
+  }
+
+  function parsePasteImport(text, defaultCrs) {
+    const trimmed = String(text || '').trim();
+    const warnings = [];
+    if (!trimmed) return { records: [], warnings };
+
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return { records: parseJsonImport(parsed, defaultCrs), warnings };
+      } catch (_) {
+        // Fall through to line-by-line parser
+      }
+    }
+
+    const crsEff = defaultCrs === 'auto' ? 'gcj02' : defaultCrs;
+    const records = [];
+    trimmed.split(/\r?\n/).forEach((rawLine) => {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) return;
+      if (isAmapFolderLandingUrl(line)) {
+        warnings.push('检测到高德 App 收藏夹唤起链接（2020CommonLanding）：该链接仅用于在手机打开高德 App，浏览器无法直接读取里面的点位。请改用「文件导入」上传从高德网页版/MapBridge/DIY地图导出的 JSON、CSV 或 KML 文件。');
+        return;
+      }
+      const urlMatch = line.match(/https?:\/\/\S+/);
+      if (urlMatch) {
+        const rawUrl = urlMatch[0].replace(/[)】》,，;；]+$/, '');
+        let decoded = rawUrl;
+        try { decoded = decodeURIComponent(rawUrl); } catch (_) { /* keep raw */ }
+        let name = '';
+        let coord = null;
+        try {
+          const u = new URL(rawUrl);
+          name = u.searchParams.get('name') || u.searchParams.get('poiname') || '';
+          const q = u.searchParams.get('q');
+          if (q) {
+            const qp = q.split(',').map((s) => s.trim());
+            if (qp.length >= 2) coord = parseCoordPair(qp.slice(0, 2));
+            if (!name && qp.length >= 3) name = qp[2];
+          }
+          if (!coord) {
+            ['position', 'loc', 'point', 'll', 'location'].some((k) => {
+              const v = u.searchParams.get(k);
+              if (v) { coord = parseCoordPair(v); return !!coord; }
+              return false;
+            });
+          }
+        } catch (_) { /* regex fallback */ }
+        if (!coord) {
+          const m1 = decoded.match(/(1\d{2}\.\d{4,7})[,_/\s]+([1-5]\d\.\d{4,7})/);
+          if (m1) coord = [Number(m1[2]), Number(m1[1])];
+          else {
+            const m2 = decoded.match(/([1-5]\d\.\d{4,7})[,_/\s]+(1\d{2}\.\d{4,7})/);
+            if (m2) coord = [Number(m2[1]), Number(m2[2])];
+          }
+        }
+        if (coord) {
+          const titleM = line.match(/【([^】]{2,40})】/);
+          const finalName = name || (titleM ? titleM[1].trim() : `高德收藏点(${coord[0].toFixed(4)},${coord[1].toFixed(4)})`);
+          const poiM = decoded.match(/\b(B[0-9A-Z]{8,})\b/);
+          const rec = normalizeClientPick({
+            name: finalName,
+            lat: coord[0],
+            lon: coord[1],
+            amap_poi_id: poiM ? poiM[1] : '',
+          }, 'gcj02', '');
+          if (rec) { records.push(rec); return; }
+        }
+        warnings.push(`未能直接从短链提取坐标（若为 surl.amap.com 短链，请用本地 python import_amap_favorites.py 追踪跳转）：${rawUrl.slice(0, 64)}`);
+        return;
+      }
+
+      const parts = line.split(/[,，\t]+/).map((s) => s.trim()).filter(Boolean);
+      if (parts.length >= 3) {
+        const coord = parseCoordPair(parts.slice(1, 3));
+        if (coord) {
+          const obj = { name: parts[0], lat: coord[0], lon: coord[1] };
+          if (parts[3]) {
+            if (/^[¥￥]?\d+$/.test(parts[3])) obj.avg_price = parts[3];
+            else obj.highlight = parts[3];
+          }
+          if (parts[4]) obj.highlight = parts[4];
+          const rec = normalizeClientPick(obj, crsEff, '');
+          if (rec) { records.push(rec); return; }
+        }
+      }
+      warnings.push(`跳过无法识别的行：${line.slice(0, 50)}`);
+    });
+    return { records, warnings };
+  }
+
+  function parseFileContent(text, fileName, defaultCrs) {
+    const trimmed = String(text || '').replace(/^\uFEFF/, '').trim();
+    const low = (fileName || '').toLowerCase();
+    if (low.endsWith('.json') || low.endsWith('.geojson') || trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      return { records: parseJsonImport(JSON.parse(trimmed), defaultCrs), warnings: [] };
+    }
+    if (low.endsWith('.kml') || trimmed.startsWith('<?xml') || trimmed.slice(0, 300).toLowerCase().includes('<kml')) {
+      return { records: parseKmlImport(trimmed, defaultCrs), warnings: [] };
+    }
+    if (low.endsWith('.csv') || low.endsWith('.tsv')) {
+      return { records: parseCsvImport(trimmed, defaultCrs), warnings: [] };
+    }
+    return parsePasteImport(trimmed, defaultCrs);
   }
 
   function parseLegDetails(lg) {
@@ -269,7 +851,81 @@
     return out;
   }
 
-  const REST_SPREAD_COORDS = computeSpreadCoords(DATA.restaurants || []);
+  let allRestaurantsCache = [];
+  let REST_SPREAD_COORDS = new Map();
+
+  function getEnrichedCustomPick(item) {
+    const key = `${item.id}:${Number(item.lat).toFixed(5)}:${Number(item.lon).toFixed(5)}`;
+    let route = customRouteCache.get(key);
+    if (!route) {
+      route = computeClientRoute(Number(item.lat), Number(item.lon), item.name);
+      customRouteCache.set(key, route);
+    }
+    return {
+      ...item,
+      collection: 'my_picks',
+      is_user_pick: true,
+      source_origin: 'local',
+      minutes: route.total_min,
+      bucket: route.bucket,
+      offpeak_minutes: null,
+      route,
+    };
+  }
+
+  function isPickStarred(r) {
+    if (!r) return false;
+    return Boolean(r.is_user_pick) || userPicks.starredIds.includes(r.id);
+  }
+
+  let tastedBuiltinIds = new Set();
+
+  function rebuildRestaurantsCache() {
+    const builtIn = (DATA.restaurants || []).map((r) => ({ ...r, is_user_pick: false }));
+    const hiddenSet = new Set(userPicks.hiddenBakedIds);
+    const baked = (DATA.my_picks || [])
+      .filter((r) => !hiddenSet.has(r.id))
+      .map((r) => {
+        const edits = userPicks.bakedEdits && userPicks.bakedEdits[r.id];
+        if (!edits) return { ...r, collection: 'my_picks', is_user_pick: true, source_origin: 'baked' };
+        const merged = { ...r, ...edits, collection: 'my_picks', is_user_pick: true, source_origin: 'baked' };
+        if (Math.abs(Number(merged.lat) - Number(r.lat)) > 1e-5 || Math.abs(Number(merged.lon) - Number(r.lon)) > 1e-5) {
+          return { ...getEnrichedCustomPick(merged), source_origin: 'baked' };
+        }
+        return merged;
+      });
+    const bakedIds = new Set(baked.map((r) => r.id));
+    const localCustom = (userPicks.customItems || [])
+      .filter((it) => !bakedIds.has(it.id))
+      .map(getEnrichedCustomPick);
+
+    tastedBuiltinIds = new Set(
+      [...baked, ...localCustom].map((r) => r.same_as_builtin).filter(Boolean)
+    );
+
+    allRestaurantsCache = [...builtIn, ...baked, ...localCustom].sort((a, b) => a.minutes - b.minutes);
+    REST_SPREAD_COORDS = computeSpreadCoords(allRestaurantsCache);
+
+    const countEl = $('my-picks-count');
+    if (countEl) {
+      const nPicks = allRestaurantsCache.filter((r) => (
+        r.is_user_pick || (userPicks.starredIds.includes(r.id) && !tastedBuiltinIds.has(r.id))
+      )).length;
+      if (nPicks > 0) {
+        countEl.textContent = String(nPicks);
+        countEl.classList.remove('hidden');
+      } else {
+        countEl.textContent = '';
+        countEl.classList.add('hidden');
+      }
+    }
+  }
+
+  function getAllRestaurants() {
+    return allRestaurantsCache;
+  }
+
+  rebuildRestaurantsCache();
 
   // =========================================================================
   // Map Initialization & Basemaps
@@ -673,16 +1329,30 @@
   // =========================================================================
   function getFilteredRestaurants() {
     const q = searchQuery.trim().toLowerCase();
-    return (DATA.restaurants || []).filter((r) => {
+    return getAllRestaurants().filter((r) => {
       if (timeBucket !== 'all' && bucketOfMinutes(r.minutes, r.bucket) !== timeBucket) return false;
-      if (collectionFilter !== 'all' && r.collection !== collectionFilter) return false;
+      if (collectionFilter === 'my_picks') {
+        // Show all tasted/user picks + manually starred built-ins (avoiding duplicates of same_as_builtin)
+        if (r.is_user_pick) {
+          // keep
+        } else if (userPicks.starredIds.includes(r.id) && !tastedBuiltinIds.has(r.id)) {
+          // keep
+        } else {
+          return false;
+        }
+      } else if (collectionFilter === 'all') {
+        // Hide the 3 user_pick entries that already exist in built-in curated list to avoid duplicate pins in 全部
+        if (r.is_user_pick && r.same_as_builtin) return false;
+      } else if (r.collection !== collectionFilter) {
+        return false;
+      }
       if (cuisineFilter !== 'all' && r.cuisine !== cuisineFilter) return false;
-      if (priceFilter === 'low' && r.avg_price > 100) return false;
-      if (priceFilter === 'mid' && (r.avg_price < 100 || r.avg_price > 200)) return false;
-      if (priceFilter === 'high' && r.avg_price < 200) return false;
+      if (priceFilter === 'low' && (!r.avg_price || r.avg_price > 100)) return false;
+      if (priceFilter === 'mid' && (!r.avg_price || r.avg_price < 100 || r.avg_price > 200)) return false;
+      if (priceFilter === 'high' && (!r.avg_price || r.avg_price < 200)) return false;
       if (q) {
         const menuText = (r.menu || []).map((m) => m.name).join(' ');
-        const hay = `${r.name} ${r.area} ${r.district} ${r.cuisine} ${r.badge} ${r.source_note || ''} ${r.must_order} ${menuText} ${r.highlight} ${(r.route && r.route.summary_zh) || ''}`.toLowerCase();
+        const hay = `${r.name} ${r.area} ${r.district} ${r.address || ''} ${r.folder || ''} ${r.cuisine} ${r.badge} ${r.source_note || ''} ${r.must_order || ''} ${menuText} ${r.highlight || ''} ${(r.route && r.route.summary_zh) || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -718,11 +1388,13 @@
     const cuisineGrp = $('filter-group-cuisine');
     const priceGrp = $('filter-group-price');
     const colBar = $('collection-bar');
+    const picksBar = $('my-picks-bar');
 
     const isRest = browseMode === 'restaurants';
     if (cuisineGrp) cuisineGrp.classList.toggle('hidden', !isRest);
     if (priceGrp) priceGrp.classList.toggle('hidden', !isRest);
     if (colBar) colBar.classList.toggle('hidden', !isRest);
+    if (picksBar) picksBar.classList.toggle('hidden', !(isRest && collectionFilter === 'my_picks'));
 
     let activeCount = 0;
     if (browseMode !== 'restaurants') activeCount += 1;
@@ -782,23 +1454,29 @@
     return !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
   }
 
-  function makeLabeledPinIcon(shortName, minutes, dotCls, isSelected) {
-    const cls = isSelected ? 'map-pin-labeled selected' : 'map-pin-labeled';
+  function formatShortMin(minutes) {
+    if (!Number.isFinite(minutes) || minutes > 180) return '>60分';
+    return `${Math.round(minutes)}分`;
+  }
+
+  function makeLabeledPinIcon(shortName, minutes, dotCls, isSelected, isPick) {
+    const cls = `map-pin-labeled${isPick ? ' is-pick' : ''}${isSelected ? ' selected' : ''}`;
+    const starHtml = isPick ? '<span class="pin-star" aria-hidden="true">★</span>' : '';
     return L.divIcon({
       className: 'clean-div-icon',
-      html: `<div style="transform:translate(-50%,-50%);display:inline-block;"><div class="${cls}"><span class="dot-sm ${dotCls}"></span><span class="pin-name">${escapeHtml(shortName)}</span><span class="pin-t pin-time">${Math.round(minutes)}分</span></div></div>`,
+      html: `<div style="transform:translate(-50%,-50%);display:inline-block;"><div class="${cls}"><span class="dot-sm ${dotCls}"></span>${starHtml}<span class="pin-name">${escapeHtml(shortName)}</span><span class="pin-t pin-time">${formatShortMin(minutes)}</span></div></div>`,
       iconSize: [0, 0],
       iconAnchor: [0, 0],
     });
   }
 
-  function makeDotIcon(dotCls, isPrestige) {
-    const size = isPrestige ? 16 : 14;
+  function makeDotIcon(dotCls, isPrestige, isPick) {
+    const size = isPick ? 17 : (isPrestige ? 16 : 14);
     const half = size / 2;
-    const starCls = isPrestige ? ' dot-star' : '';
+    const extraCls = isPick ? ' dot-pick' : (isPrestige ? ' dot-star' : '');
     return L.divIcon({
       className: 'clean-div-icon',
-      html: `<div class="map-dot ${dotCls}${starCls}"></div>`,
+      html: `<div class="map-dot ${dotCls}${extraCls}"></div>`,
       iconSize: [size, size],
       iconAnchor: [half, half],
     });
@@ -823,11 +1501,15 @@
 
     const selectedRestId = selectedItem && selectedItem.type === 'restaurant' ? selectedItem.id : null;
 
-    // Priority: selected/hovered first -> 必吃榜/米其林/黑珍珠 -> fastest travel time
+    // Priority: selected/hovered -> 我的精选 -> 必吃榜/米其林/黑珍珠 -> fastest travel time
     const prioritized = [...items].sort((a, b) => {
       const aActive = a.id === selectedRestId ? 2 : (a.id === hoveredRestId ? 1 : 0);
       const bActive = b.id === selectedRestId ? 2 : (b.id === hoveredRestId ? 1 : 0);
       if (aActive !== bActive) return bActive - aActive;
+
+      const aPick = isPickStarred(a) ? 1 : 0;
+      const bPick = isPickStarred(b) ? 1 : 0;
+      if (aPick !== bPick) return bPick - aPick;
 
       const aPrestige = isPrestigeBadge(a.badge) ? 1 : 0;
       const bPrestige = isPrestigeBadge(b.badge) ? 1 : 0;
@@ -851,6 +1533,7 @@
 
       const isSelected = r.id === selectedRestId;
       const isHovered = r.id === hoveredRestId;
+      const isPick = isPickStarred(r);
       const collides = placedBoxes.some((b) => boxesCollide(box, b));
       const showLabel = isSelected || isHovered || !collides;
 
@@ -858,18 +1541,20 @@
       const dotCls = dotTierClass(r.minutes, r.bucket);
       const prestige = isPrestigeBadge(r.badge);
 
-      const labeledIcon = makeLabeledPinIcon(shortName, r.minutes, dotCls, isSelected || isHovered);
-      const hoverPromotedIcon = makeLabeledPinIcon(shortName, r.minutes, dotCls, true);
-      const dotIcon = makeDotIcon(dotCls, prestige);
+      const labeledIcon = makeLabeledPinIcon(shortName, r.minutes, dotCls, isSelected || isHovered, isPick);
+      const hoverPromotedIcon = makeLabeledPinIcon(shortName, r.minutes, dotCls, true, isPick);
+      const dotIcon = makeDotIcon(dotCls, prestige, isPick);
 
       const defaultIcon = showLabel ? labeledIcon : dotIcon;
       const defaultZ = isSelected
         ? 1950
         : isHovered
           ? 1850
-          : showLabel
-            ? (bucketOfMinutes(r.minutes, r.bucket) === 'within_30' ? 920 : 760)
-            : (bucketOfMinutes(r.minutes, r.bucket) === 'within_30' ? 480 : 380);
+          : isPick
+            ? (showLabel ? 1120 : 680)
+            : showLabel
+              ? (bucketOfMinutes(r.minutes, r.bucket) === 'within_30' ? 920 : 760)
+              : (bucketOfMinutes(r.minutes, r.bucket) === 'within_30' ? 480 : 380);
 
       if (showLabel) {
         placedBoxes.push(box);
@@ -881,8 +1566,9 @@
       });
 
       if (!showLabel) {
+        const pricePart = r.avg_price > 0 ? ` · ¥${r.avg_price}` : '';
         mk.bindTooltip(
-          `<strong>${escapeHtml(r.name)}</strong> · ${Math.round(r.minutes)}分 · ¥${r.avg_price}` +
+          `<strong>${isPick ? '★ ' : ''}${escapeHtml(r.name)}</strong> · ${Math.round(r.minutes)}分${pricePart}` +
           (r.badge ? `<br/><span style="opacity:0.75">${escapeHtml(r.badge)}</span>` : ''),
           { direction: 'top', offset: [0, -10] }
         );
@@ -1013,6 +1699,21 @@
       }
 
       if (!items.length) {
+        if (collectionFilter === 'my_picks' && timeBucket === 'all' && cuisineFilter === 'all' && priceFilter === 'all' && !searchQuery.trim()) {
+          listEl.innerHTML = `<div class="empty-state">
+            <p style="margin:0 0 6px;color:var(--ink);font-weight:650;">还没有「桐胃选」餐厅</p>
+            <p style="margin:0 0 14px;font-size:12px;">可导入高德收藏夹（JSON / CSV / KML）、在内置餐厅点 ☆ 标星，或点击地图任意点直接加入。</p>
+            <div class="empty-actions">
+              <button type="button" class="btn-primary" id="btn-empty-import">导入高德收藏夹</button>
+              <button type="button" class="btn-soft" id="btn-empty-browse">去全部列表逛逛</button>
+            </div>
+          </div>`;
+          const impBtn = $('btn-empty-import');
+          if (impBtn) impBtn.addEventListener('click', () => openPicksModal('file'));
+          const brBtn = $('btn-empty-browse');
+          if (brBtn) brBtn.addEventListener('click', () => setCollectionFilter('all'));
+          return;
+        }
         listEl.innerHTML = `<div class="empty-state">
           <p style="margin:0 0 12px;">当前筛选条件下暂无餐厅</p>
           <button type="button" class="btn-soft" id="btn-reset-filters">重置全部筛选</button>
@@ -1025,23 +1726,47 @@
       listEl.innerHTML = items.map((r) => {
         const isSel = selectedItem && selectedItem.type === 'restaurant' && selectedItem.id === r.id;
         const tCls = timeTierClass(r.minutes, r.bucket);
-        const dishes = (r.must_order || '').replace(/、/g, ' · ');
+        const starred = isPickStarred(r) || tastedBuiltinIds.has(r.id);
+        const row3Text = (r.must_order ? r.must_order.replace(/、/g, ' · ') : '') || r.highlight || r.address || compactRouteSummary((r.route && r.route.summary_zh) || '');
         const hasDeal = r.deals && r.deals.has_deal;
         const thumbHtml = r.photo
           ? `<img class="card-thumb" src="${escapeHtml(r.photo)}" alt="${escapeHtml(r.name)}" loading="lazy" onerror="this.style.display='none'" />`
+          : `<div class="card-thumb-fallback" aria-hidden="true">★<span>桐胃选</span></div>`;
+        const pricePart = r.avg_price > 0 ? ` · ¥${r.avg_price}` : '';
+        const pickTag = ((r.is_user_pick || tastedBuiltinIds.has(r.id)) && collectionFilter !== 'my_picks')
+          ? '<span class="pick-badge-inline">桐胃选</span>'
           : '';
+        const timeLabel = r.minutes > 180 ? '>60分' : `${Math.round(r.minutes)} 分`;
         return `<div class="item-card has-thumb${isSel ? ' active' : ''}" data-type="restaurant" data-id="${escapeHtml(r.id)}" role="button" tabindex="0">
           ${thumbHtml}
           <div class="card-main">
             <div class="card-row-1">
-              <span class="card-title">${escapeHtml(r.name)}</span>
-              <span class="time-pill ${tCls}">${Math.round(r.minutes)} 分</span>
+              <span class="card-title">${pickTag}${escapeHtml(r.name)}</span>
+              <span class="card-row-1-right">
+                <button type="button" class="card-star${starred ? ' starred' : ''}" data-star-id="${escapeHtml(r.id)}" title="${r.is_user_pick ? '桐胃选' : (starred ? '已加入桐胃选 / 取消标星' : '加入桐胃选')}" aria-label="${starred ? '取消桐胃选' : '加入桐胃选'}">${starred ? '★' : '☆'}</button>
+                <span class="time-pill ${tCls}">${timeLabel}</span>
+              </span>
             </div>
-            <div class="card-row-2">${escapeHtml(r.area)} · ¥${r.avg_price}${r.badge ? ` · <span class="honor-tag">${escapeHtml(r.badge)}</span>` : ''}${hasDeal ? '<span class="deal-micro">团购</span>' : ''}</div>
-            <div class="card-row-3">${escapeHtml(dishes)}</div>
+            <div class="card-row-2">${escapeHtml(r.area)}${pricePart}${r.badge ? ` · <span class="honor-tag">${escapeHtml(r.badge)}</span>` : ''}${hasDeal ? '<span class="deal-micro">团购</span>' : ''}</div>
+            <div class="card-row-3">${escapeHtml(row3Text)}</div>
           </div>
         </div>`;
       }).join('');
+
+      listEl.querySelectorAll('.card-star').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const id = btn.dataset.starId;
+          const rest = getAllRestaurants().find((x) => x.id === id);
+          if (!rest) return;
+          if (rest.is_user_pick) {
+            selectRestaurant(id);
+            showToast('可在详情页右上角编辑或移除该记录');
+          } else {
+            toggleStarBuiltIn(id);
+          }
+        });
+      });
 
       listEl.querySelectorAll('.item-card').forEach((card) => {
         const id = card.dataset.id;
@@ -1335,10 +2060,13 @@
 
     // Final destination step (:last-child hides vertical connector cleanly)
     const destColor = dotTierColor(totalMin);
+    const arrivalSub = totalMin > 180
+      ? '超出市区公交等时圈范围（建议城际/自驾）'
+      : `预计到达 · 全程 ${totalMin.toFixed(1)} 分钟`;
     steps.push(`<div class="tl-step tl-transit" style="--tl-color:${destColor}">
       <span class="tl-dot" aria-hidden="true"></span>
       <div class="tl-text">${escapeHtml(destName)}</div>
-      <div class="tl-sub">预计到达 · 全程 ${totalMin.toFixed(1)} 分钟</div>
+      <div class="tl-sub">${arrivalSub}</div>
     </div>`);
 
     return steps.join('');
@@ -1358,6 +2086,14 @@
 
     if (viewList) viewList.classList.add('hidden');
     if (viewDetail) viewDetail.classList.remove('hidden');
+
+    const detailActions = $('detail-actions');
+    if (detailActions) {
+      detailActions.innerHTML = config.detailActionsHtml || '';
+      if (typeof config.bindDetailActions === 'function') {
+        config.bindDetailActions(detailActions);
+      }
+    }
 
     if (detailBody) {
       const photoHtml = config.photo
@@ -1408,7 +2144,8 @@
       if (config.extQuery && config.destLatLon && config.destLatLon.length >= 2) {
         const qEnc = encodeURIComponent(config.extQuery);
         const dpUrl = `https://www.dianping.com/search/keyword/2/0_${qEnc}`;
-        const amapUrl = `https://uri.amap.com/marker?position=${config.destLatLon[1].toFixed(6)},${config.destLatLon[0].toFixed(6)}&name=${qEnc}&coordinate=gaode&callnative=0`;
+        const poiPart = config.amapPoiId ? `&poiid=${encodeURIComponent(config.amapPoiId)}` : '';
+        const amapUrl = `https://uri.amap.com/marker?position=${config.destLatLon[1].toFixed(6)},${config.destLatLon[0].toFixed(6)}&name=${qEnc}${poiPart}&coordinate=gaode&callnative=0`;
         const xhsUrl = `https://www.xiaohongshu.com/search_result?keyword=${qEnc}`;
         extLinksHtml = `<div class="ext-links">
           <a class="ext-btn" href="${dpUrl}" target="_blank" rel="noopener noreferrer">点评查团购</a>
@@ -1434,7 +2171,7 @@
         <div class="detail-metrics">
           <div class="dm-card">
             <div class="dm-lbl">预计耗时</div>
-            <div class="dm-val ${tCls}">${Math.round(config.totalMin)} 分</div>
+            <div class="dm-val ${tCls}">${config.totalMin > 180 ? '>60 分' : `${Math.round(config.totalMin)} 分`}</div>
             ${config.timeSub ? `<div class="dm-lbl">${escapeHtml(config.timeSub)}</div>` : ''}
           </div>
           <div class="dm-card">
@@ -1480,7 +2217,7 @@
   // Selection Handlers (Restaurant / Hub / Station / Click-Anywhere)
   // =========================================================================
   function selectRestaurant(id) {
-    const r = (DATA.restaurants || []).find((x) => x.id === id);
+    const r = getAllRestaurants().find((x) => x.id === id);
     if (!r) return;
     selectedItem = { type: 'restaurant', id: r.id };
     hoveredRestId = null;
@@ -1488,15 +2225,23 @@
     const route = r.route || {};
     const stats = deriveRouteStats(route.legs, route.walk_dist_m, route.transfer_count);
     const dishes = (r.must_order || '').split(/[、,，]/).map((s) => s.trim()).filter(Boolean);
-    const offSub = r.offpeak_minutes != null
-      ? `平峰 ${Math.round(r.offpeak_minutes)}分`
-      : (route.mode_category || '公共交通');
+    const offSub = r.minutes > 180
+      ? '远郊地区（超60分）'
+      : (r.offpeak_minutes != null
+        ? `平峰 ${Math.round(r.offpeak_minutes)}分`
+        : (r.source_origin === 'local' ? '浏览器锚点估算' : (route.mode_category || '公共交通')));
 
     const colMeta = r.collection && DATA.collections && DATA.collections[r.collection];
+    const starred = isPickStarred(r) || tastedBuiltinIds.has(r.id);
+    const detailActionsHtml = r.is_user_pick
+      ? `<button type="button" class="detail-star-btn" data-act="edit">编辑</button>
+         <button type="button" class="detail-star-btn danger" data-act="delete">移除</button>`
+      : `<button type="button" class="detail-star-btn${starred ? ' starred' : ''}" data-act="star">${starred ? '★ 桐胃选' : '☆ 加入桐胃选'}</button>`;
+
     openDetailView({
       photo: r.photo,
       photoCaption: r.photo_caption,
-      collectionLabel: colMeta ? colMeta.label : '',
+      collectionLabel: colMeta ? colMeta.label : (r.is_user_pick ? '桐胃选' : ''),
       honor: r.badge,
       title: r.name,
       subtitle: `${r.area} · ${r.cuisine} · ${route.mode_category || '公共交通'}`,
@@ -1505,19 +2250,38 @@
       bucket: r.bucket,
       timeSub: offSub,
       metric2Label: '人均参考',
-      metric2Val: `¥${r.avg_price}`,
+      metric2Val: r.avg_price > 0 ? `¥${r.avg_price}` : '待补充',
       metric2Sub: stats.transfers === 0 ? '无需换乘' : `换乘 ${stats.transfers} 次`,
       walkVal: formatWalkDist(stats.walkDistM),
       walkSub: stats.walkMin > 0 ? `约 ${Math.round(stats.walkMin)} 分钟` : '出站即达',
       menu: r.menu || [],
       deals: r.deals || null,
       extQuery: r.name.replace(/（.*?）/g, ''),
+      amapPoiId: r.amap_poi_id || '',
       dishesLabel: '招牌必点',
       dishes,
-      noteLabel: '探店贴士与避坑',
-      note: r.highlight,
+      noteLabel: r.is_user_pick ? '地址与个人备注' : '探店贴士与避坑',
+      note: r.highlight || (r.address ? `地址：${r.address}` : ''),
       legs: route.legs || [],
       destLatLon: [r.lat, r.lon],
+      detailActionsHtml,
+      bindDetailActions: (container) => {
+        const starBtn = container.querySelector('[data-act="star"]');
+        if (starBtn) {
+          starBtn.addEventListener('click', () => {
+            toggleStarBuiltIn(r.id);
+            selectRestaurant(r.id);
+          });
+        }
+        const editBtn = container.querySelector('[data-act="edit"]');
+        if (editBtn) {
+          editBtn.addEventListener('click', () => openPicksModal('manual', r));
+        }
+        const delBtn = container.querySelector('[data-act="delete"]');
+        if (delBtn) {
+          delBtn.addEventListener('click', () => deleteUserPick(r.id));
+        }
+      },
     });
 
     renderAll();
@@ -1589,15 +2353,26 @@
   }
 
   // Click-anywhere multimodal routing (live server OR exact client-side anchor lookup)
-  const ALL_ANCHORS = [
-    ...(DATA.reachable_stations || []).map((s) => ({ ...s, kind: 'subway' })),
-    ...(DATA.bus_anchors || []).map((b) => ({ ...b, kind: 'bus' })),
-  ];
-
   async function routeToCoordinate(lat, lng, customTitle, customSubtitle) {
     selectedItem = { type: 'custom', id: null };
     const title = customTitle || '地图选定位置';
     const coordLabel = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+    const addPickActionHtml = '<button type="button" class="detail-star-btn accent" data-act="add-pick">＋ 加入精选</button>';
+    const bindAddPick = (container) => {
+      const btn = container.querySelector('[data-act="add-pick"]');
+      if (btn) {
+        btn.addEventListener('click', () => {
+          openPicksModal('manual', {
+            name: customTitle || '',
+            lat,
+            lon: lng,
+            area: '',
+            cuisine: inferCuisineFromText(customTitle || '', customSubtitle || ''),
+            badge: '地图自选',
+          });
+        });
+      }
+    };
 
     if (DATA.live_server) {
       try {
@@ -1622,6 +2397,8 @@
               note: compactRouteSummary(r.summary_zh || ''),
               legs: r.legs || [],
               destLatLon: [lat, lng],
+              detailActionsHtml: addPickActionHtml,
+              bindDetailActions: bindAddPick,
             });
             renderMarkers();
             return;
@@ -1632,82 +2409,308 @@
       }
     }
 
-    const walkSpeed = Number(DATA.walk_speed_mps) || 1.25;
-    const walkDetour = Number(DATA.walk_detour) || 1.25;
-    const vEff = (walkSpeed * 60) / walkDetour;
-
-    const directDist = haversineM(DATA.origin.lat, DATA.origin.lon, lat, lng);
-    let bestT = directDist / vEff;
-    let bestAnchor = null;
-    let bestWalkM = directDist * walkDetour;
-    let bestWalkMin = bestT;
-
-    for (let i = 0; i < ALL_ANCHORS.length; i += 1) {
-      const anc = ALL_ANCHORS[i];
-      if (anc.minutes >= bestT) continue;
-      const d = haversineM(anc.lat, anc.lon, lat, lng);
-      if (d > 3800) continue;
-      const wMin = d / vEff;
-      const tot = anc.minutes + wMin;
-      if (tot < bestT) {
-        bestT = tot;
-        bestAnchor = anc;
-        bestWalkM = d * walkDetour;
-        bestWalkMin = wMin;
-      }
-    }
-
-    let legs = [];
-    let modeCat = '纯步行';
-    let summary = `直接步行约 ${Math.round(bestWalkM)}m`;
-
-    if (!bestAnchor) {
-      legs = [{
-        mode: 'walk',
-        title: `步行约 ${Math.round(bestWalkM)}m（${bestT.toFixed(1)}分）直达`,
-        duration_min: Number(bestT.toFixed(1)),
-        distance_m: Math.round(bestWalkM),
-        to_name: title,
-        color: '#64748B',
-        coords: [[DATA.origin.lat, DATA.origin.lon], [lat, lng]],
-      }];
-    } else {
-      legs = [...(bestAnchor.legs || [])];
-      modeCat = bestAnchor.mode || '公共交通';
-      summary = bestAnchor.summary || '';
-      if (bestWalkM >= 25) {
-        legs.push({
-          mode: 'walk',
-          title: `出站步行约 ${Math.round(bestWalkM)}m（${bestWalkMin.toFixed(1)}分）到达${title}`,
-          duration_min: Number(bestWalkMin.toFixed(1)),
-          distance_m: Math.round(bestWalkM),
-          to_name: title,
-          color: '#64748B',
-          coords: [[bestAnchor.lat, bestAnchor.lon], [lat, lng]],
-        });
-      }
-    }
-
-    const stats = deriveRouteStats(legs);
+    const res = computeClientRoute(lat, lng, title);
     openDetailView({
-      honor: modeCat,
+      honor: res.mode_category,
       title,
       subtitle: customSubtitle || `坐标 ${coordLabel}`,
-      totalMin: bestT,
-      timeSub: bestT <= 30 ? '30分内可达' : (bestT <= 60 ? '60分内可达' : '超过60分'),
+      totalMin: res.total_min,
+      timeSub: res.total_min <= 30 ? '30分内可达' : (res.total_min <= 60 ? '60分内可达' : '超过60分'),
       metric2Label: '换乘次数',
-      metric2Val: stats.transfers === 0 ? '直达' : `${stats.transfers} 次`,
-      metric2Sub: modeCat,
-      walkVal: formatWalkDist(stats.walkDistM),
-      walkSub: stats.walkMin > 0 ? `约 ${Math.round(stats.walkMin)} 分钟` : '步行极短',
+      metric2Val: res.transfer_count === 0 ? '直达' : `${res.transfer_count} 次`,
+      metric2Sub: res.mode_category,
+      walkVal: formatWalkDist(res.walk_dist_m),
+      walkSub: res.walk_min > 0 ? `约 ${Math.round(res.walk_min)} 分钟` : '步行极短',
       dishes: [],
       noteLabel: '路线摘要',
-      note: compactRouteSummary(summary) + (bestAnchor && bestWalkM >= 25 ? `，下车后再步行约 ${formatWalkDist(bestWalkM)}` : ''),
-      legs,
+      note: compactRouteSummary(res.summary_zh) + (res.bestAnchor && res.bestWalkM >= 25 ? `，下车后再步行约 ${formatWalkDist(res.bestWalkM)}` : ''),
+      legs: res.legs,
       destLatLon: [lat, lng],
+      detailActionsHtml: addPickActionHtml,
+      bindDetailActions: bindAddPick,
     });
 
     renderMarkers();
+  }
+
+  // =========================================================================
+  // My Picks CRUD, Import / Export & Modal Controller
+  // =========================================================================
+  function setCollectionFilter(col) {
+    collectionFilter = col || 'all';
+    const colBar = $('collection-bar');
+    if (colBar) {
+      colBar.querySelectorAll('.col-pill').forEach((b) => {
+        b.classList.toggle('active', b.dataset.col === collectionFilter);
+      });
+    }
+    updateFilterBadge();
+    renderAll();
+  }
+
+  function toggleStarBuiltIn(id) {
+    const idx = userPicks.starredIds.indexOf(id);
+    if (idx >= 0) {
+      userPicks.starredIds.splice(idx, 1);
+      showToast('已从「桐胃选」取消标星');
+    } else {
+      userPicks.starredIds.push(id);
+      showToast('已加入「桐胃选」');
+    }
+    saveUserPicks();
+    rebuildRestaurantsCache();
+    renderAll();
+  }
+
+  function deleteUserPick(id) {
+    const isBaked = (DATA.my_picks || []).some((x) => x.id === id);
+    if (isBaked) {
+      if (!userPicks.hiddenBakedIds.includes(id)) userPicks.hiddenBakedIds.push(id);
+      if (userPicks.bakedEdits && userPicks.bakedEdits[id]) delete userPicks.bakedEdits[id];
+    } else {
+      userPicks.customItems = (userPicks.customItems || []).filter((x) => x.id !== id);
+    }
+    saveUserPicks();
+    rebuildRestaurantsCache();
+    showListView(true);
+    showToast('已从「桐胃选」移除');
+  }
+
+  function upsertUserPick(rec, editId) {
+    const isBaked = editId && (DATA.my_picks || []).some((x) => x.id === editId);
+    if (isBaked) {
+      userPicks.bakedEdits[editId] = { ...rec, id: editId };
+      saveUserPicks();
+      rebuildRestaurantsCache();
+      showToast(`已更新「${rec.name}」`);
+      selectRestaurant(editId);
+      return;
+    }
+
+    const items = [...(userPicks.customItems || [])];
+    const targetId = editId || rec.id;
+    const finalRec = { ...rec, id: targetId };
+    const existingIdx = items.findIndex((x) => x.id === targetId);
+    if (existingIdx >= 0) {
+      items[existingIdx] = finalRec;
+    } else {
+      items.push(finalRec);
+    }
+    userPicks.customItems = items;
+    saveUserPicks();
+    rebuildRestaurantsCache();
+    setCollectionFilter('my_picks');
+    selectRestaurant(targetId);
+    showToast(existingIdx >= 0 ? `已更新「${finalRec.name}」` : `已添加「${finalRec.name}」到我的精选`);
+  }
+
+  function mergeImportedRecords(records, beijingOnly) {
+    let added = 0;
+    let updated = 0;
+    let skippedNonBj = 0;
+
+    const activeBaked = new Map(
+      (DATA.my_picks || [])
+        .filter((r) => !userPicks.hiddenBakedIds.includes(r.id))
+        .map((r) => [r.id, r])
+    );
+    const items = [...(userPicks.customItems || [])];
+
+    records.forEach((rec) => {
+      if (beijingOnly && !isInBeijing(rec.lat, rec.lon)) {
+        skippedNonBj += 1;
+        return;
+      }
+      if (activeBaked.has(rec.id)) {
+        userPicks.bakedEdits[rec.id] = { ...activeBaked.get(rec.id), ...rec, id: rec.id };
+        updated += 1;
+        return;
+      }
+      const matchIdx = items.findIndex((cur) => (
+        (rec.amap_poi_id && cur.amap_poi_id === rec.amap_poi_id) ||
+        cur.id === rec.id ||
+        (cur.name === rec.name && haversineM(cur.lat, cur.lon, rec.lat, rec.lon) < 100)
+      ));
+      if (matchIdx >= 0) {
+        items[matchIdx] = { ...items[matchIdx], ...rec, id: items[matchIdx].id };
+        updated += 1;
+      } else {
+        items.push(rec);
+        added += 1;
+      }
+    });
+
+    userPicks.customItems = items;
+    saveUserPicks();
+    rebuildRestaurantsCache();
+    setCollectionFilter('my_picks');
+    closePicksModal();
+
+    const skipPart = skippedNonBj > 0 ? `，已过滤 ${skippedNonBj} 条外地点位` : '';
+    showToast(`导入完成：新增 ${added} 家${updated > 0 ? `，更新 ${updated} 家` : ''}${skipPart}`);
+  }
+
+  function exportMyPicksJson() {
+    const activePicks = getAllRestaurants().filter((r) => r.is_user_pick);
+    if (!activePicks.length) {
+      showToast('暂无导入或自建的精选餐厅可导出；请先导入高德收藏或手动添加');
+      return;
+    }
+    const cleanItems = activePicks.map((r) => ({
+      id: r.id,
+      name: r.name,
+      lat: Number(Number(r.lat).toFixed(6)),
+      lon: Number(Number(r.lon).toFixed(6)),
+      crs: 'gcj02',
+      area: r.area || '',
+      district: r.district || '北京',
+      cuisine: r.cuisine || '自选风味',
+      badge: r.badge || '高德收藏',
+      avg_price: Number(r.avg_price) || 0,
+      must_order: r.must_order || '',
+      highlight: r.highlight || '',
+      address: r.address || '',
+      folder: r.folder || '',
+      amap_poi_id: r.amap_poi_id || '',
+      source_note: r.source_note || '来自我的高德收藏夹',
+    }));
+    const payload = {
+      version: 1,
+      updated_at: new Date().toISOString().slice(0, 10),
+      source: '高德收藏夹 / 网页端导出',
+      note: '将此文件保存覆盖仓库根目录 my_restaurants.json，再运行 python run_isochrone.py 即可精确算路并发布到 GitHub Pages。',
+      items: cleanItems,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2) + '\n'], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'my_restaurants.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast(`已导出 ${cleanItems.length} 家至 my_restaurants.json，覆盖项目文件重算即可上线`);
+  }
+
+  function switchModalTab(tabName) {
+    const tabs = $('picks-modal-tabs');
+    if (tabs) {
+      tabs.querySelectorAll('.seg-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.tab === tabName);
+      });
+    }
+    ['file', 'paste', 'manual'].forEach((t) => {
+      const pane = $('tab-' + t);
+      if (pane) pane.classList.toggle('hidden', t !== tabName);
+    });
+  }
+
+  function renderImportPreview(el, records, warnings, beijingOnly) {
+    if (!el) return;
+    const valid = beijingOnly ? records.filter((r) => isInBeijing(r.lat, r.lon)) : records;
+    const skipped = records.length - valid.length;
+    el.classList.remove('hidden');
+    el.classList.toggle('warn', warnings.length > 0 && valid.length === 0);
+
+    const parts = [];
+    if (valid.length > 0) {
+      const sample = valid.slice(0, 5).map((r) => `<li>${escapeHtml(r.name)}（${escapeHtml(r.area)} · ${r.lat.toFixed(4)}, ${r.lon.toFixed(4)}）</li>`).join('');
+      const more = valid.length > 5 ? `<li>……等共 ${valid.length} 家</li>` : '';
+      parts.push(`<div><strong>解析成功：${valid.length} 家北京餐厅</strong>${skipped > 0 ? `（将过滤 ${skipped} 条非北京点位）` : ''}</div><ul class="import-preview-list">${sample}${more}</ul>`);
+    } else if (!warnings.length) {
+      parts.push('<div>未识别到有效餐厅坐标。请检查文件包含名称和经纬度（或切换坐标系 / 取消仅北京过滤）。</div>');
+    }
+    if (warnings.length > 0) {
+      parts.push(`<div style="margin-top:${valid.length ? '8px' : '0'};color:var(--accent);">${warnings.slice(0, 3).map(escapeHtml).join('<br/>')}</div>`);
+    }
+    el.innerHTML = parts.join('');
+    return valid;
+  }
+
+  function refreshFilePreview() {
+    const btnConfirm = $('btn-confirm-file-import');
+    const previewEl = $('file-preview');
+    if (!pendingFileText) {
+      pendingFileRecords = [];
+      if (btnConfirm) btnConfirm.disabled = true;
+      if (previewEl) previewEl.classList.add('hidden');
+      return;
+    }
+    const crs = ($('import-crs-select') && $('import-crs-select').value) || 'auto';
+    const bjOnly = $('chk-beijing-only') ? $('chk-beijing-only').checked : true;
+    try {
+      const { records, warnings } = parseFileContent(pendingFileText, pendingFileName, crs);
+      pendingFileRecords = records;
+      const valid = renderImportPreview(previewEl, records, warnings, bjOnly) || [];
+      if (btnConfirm) btnConfirm.disabled = valid.length === 0;
+    } catch (err) {
+      pendingFileRecords = [];
+      if (btnConfirm) btnConfirm.disabled = true;
+      if (previewEl) {
+        previewEl.classList.remove('hidden');
+        previewEl.classList.add('warn');
+        previewEl.textContent = `文件解析失败：${err.message || err}`;
+      }
+    }
+  }
+
+  function setMapPickMode(active) {
+    mapPickMode = !!active;
+    document.body.classList.toggle('map-picking', mapPickMode);
+    const banner = $('map-pick-banner');
+    if (banner) banner.classList.toggle('hidden', !mapPickMode);
+  }
+
+  function openPicksModal(tab, prefill) {
+    const backdrop = $('picks-modal-backdrop');
+    if (!backdrop) return;
+    closeLayersPopover();
+    setMapPickMode(false);
+    backdrop.classList.remove('hidden');
+    switchModalTab(tab || 'file');
+
+    const titleEl = $('picks-modal-title');
+    const editIdEl = $('manual-edit-id');
+    const errEl = $('manual-error');
+    if (errEl) errEl.classList.add('hidden');
+
+    if (tab === 'manual' && prefill) {
+      const isEdit = Boolean(prefill.id && prefill.is_user_pick);
+      if (titleEl) titleEl.textContent = isEdit ? '编辑「桐胃选」餐厅' : '添加到「桐胃选」';
+      if (editIdEl) editIdEl.value = isEdit ? prefill.id : '';
+      if ($('manual-name')) $('manual-name').value = prefill.name || '';
+      if ($('manual-coords')) {
+        $('manual-coords').value = (Number.isFinite(Number(prefill.lat)) && Number.isFinite(Number(prefill.lon)))
+          ? `${Number(prefill.lat).toFixed(6)}, ${Number(prefill.lon).toFixed(6)}`
+          : '';
+      }
+      if ($('manual-area')) $('manual-area').value = prefill.area || '';
+      if ($('manual-price')) $('manual-price').value = prefill.avg_price > 0 ? String(prefill.avg_price) : '';
+      if ($('manual-cuisine')) $('manual-cuisine').value = prefill.cuisine || '自选风味';
+      if ($('manual-badge')) $('manual-badge').value = prefill.badge || '桐胃选';
+      if ($('manual-must-order')) $('manual-must-order').value = prefill.must_order || '';
+      if ($('manual-highlight')) $('manual-highlight').value = prefill.highlight || '';
+      const saveBtn = $('btn-save-manual');
+      if (saveBtn) saveBtn.textContent = isEdit ? '保存修改' : '保存到桐胃选';
+    } else if (tab === 'manual') {
+      if (titleEl) titleEl.textContent = '导入与管理「桐胃选」';
+      if (editIdEl) editIdEl.value = '';
+      ['manual-name', 'manual-coords', 'manual-area', 'manual-price', 'manual-must-order', 'manual-highlight'].forEach((id) => {
+        if ($(id)) $(id).value = '';
+      });
+      if ($('manual-cuisine')) $('manual-cuisine').value = '自选风味';
+      if ($('manual-badge')) $('manual-badge').value = '桐胃选';
+      const saveBtn = $('btn-save-manual');
+      if (saveBtn) saveBtn.textContent = '保存到桐胃选';
+    } else if (titleEl) {
+      titleEl.textContent = '导入与管理「桐胃选」';
+    }
+  }
+
+  function closePicksModal() {
+    const backdrop = $('picks-modal-backdrop');
+    if (backdrop) backdrop.classList.add('hidden');
   }
 
   // =========================================================================
@@ -1806,16 +2809,165 @@
       });
     }
 
-    // 5b. Collection category strip (宝藏小馆 / 驻京办神店 / 老北京烟火 / 大融城新店 / 异国夜宵 / 顶配犒劳)
+    // 5b. Collection category strip (全部 / 我的精选 / 宝藏小馆 / 驻京办神店 / 老北京烟火 / 大融城新店 / 异国夜宵 / 顶配犒劳)
     const colBar = $('collection-bar');
     if (colBar) {
       colBar.querySelectorAll('.col-pill').forEach((btn) => {
         btn.addEventListener('click', () => {
-          colBar.querySelectorAll('.col-pill').forEach((b) => b.classList.remove('active'));
-          btn.classList.add('active');
-          collectionFilter = btn.dataset.col || 'all';
-          renderAll();
+          setCollectionFilter(btn.dataset.col || 'all');
         });
+      });
+    }
+
+    // 5c. My Picks toolbar & modal wiring
+    const btnOpenPicks = $('btn-open-picks-modal');
+    if (btnOpenPicks) {
+      btnOpenPicks.addEventListener('click', () => openPicksModal('file'));
+    }
+    const btnExportPicks = $('btn-export-picks');
+    if (btnExportPicks) {
+      btnExportPicks.addEventListener('click', exportMyPicksJson);
+    }
+    const btnCloseModal = $('btn-close-picks-modal');
+    if (btnCloseModal) {
+      btnCloseModal.addEventListener('click', closePicksModal);
+    }
+    const modalBackdrop = $('picks-modal-backdrop');
+    if (modalBackdrop) {
+      modalBackdrop.addEventListener('click', (e) => {
+        if (e.target === modalBackdrop) closePicksModal();
+      });
+    }
+    const modalTabs = $('picks-modal-tabs');
+    if (modalTabs) {
+      modalTabs.querySelectorAll('.seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => switchModalTab(btn.dataset.tab || 'file'));
+      });
+    }
+
+    const fileInput = $('picks-file-input');
+    const dropzone = $('file-dropzone');
+    const handlePickedFile = (file) => {
+      if (!file) return;
+      pendingFileName = file.name || '';
+      const reader = new FileReader();
+      reader.onload = () => {
+        pendingFileText = String(reader.result || '');
+        refreshFilePreview();
+      };
+      reader.readAsText(file, 'utf-8');
+    };
+    if (fileInput) {
+      fileInput.addEventListener('change', () => {
+        if (fileInput.files && fileInput.files[0]) handlePickedFile(fileInput.files[0]);
+      });
+    }
+    if (dropzone) {
+      dropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropzone.classList.add('dragover');
+      });
+      dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+      dropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropzone.classList.remove('dragover');
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+          handlePickedFile(e.dataTransfer.files[0]);
+        }
+      });
+    }
+    const crsSelect = $('import-crs-select');
+    if (crsSelect) crsSelect.addEventListener('change', refreshFilePreview);
+    const bjCheck = $('chk-beijing-only');
+    if (bjCheck) bjCheck.addEventListener('change', refreshFilePreview);
+
+    const btnConfirmFile = $('btn-confirm-file-import');
+    if (btnConfirmFile) {
+      btnConfirmFile.addEventListener('click', () => {
+        const bjOnly = $('chk-beijing-only') ? $('chk-beijing-only').checked : true;
+        mergeImportedRecords(pendingFileRecords, bjOnly);
+        pendingFileText = null;
+        pendingFileRecords = [];
+        if (fileInput) fileInput.value = '';
+        refreshFilePreview();
+      });
+    }
+
+    const btnParsePaste = $('btn-parse-paste');
+    const pasteInput = $('picks-paste-input');
+    const pastePreview = $('paste-preview');
+    const btnConfirmPaste = $('btn-confirm-paste-import');
+    const runPastePreview = () => {
+      if (!pasteInput) return;
+      const { records, warnings } = parsePasteImport(pasteInput.value, 'gcj02');
+      pendingPasteRecords = records;
+      const valid = renderImportPreview(pastePreview, records, warnings, false) || [];
+      if (btnConfirmPaste) btnConfirmPaste.disabled = valid.length === 0;
+    };
+    if (btnParsePaste) btnParsePaste.addEventListener('click', runPastePreview);
+    if (pasteInput) {
+      pasteInput.addEventListener('input', () => {
+        if (btnConfirmPaste) btnConfirmPaste.disabled = true;
+      });
+    }
+    if (btnConfirmPaste) {
+      btnConfirmPaste.addEventListener('click', () => {
+        mergeImportedRecords(pendingPasteRecords, false);
+        pendingPasteRecords = [];
+        if (pasteInput) pasteInput.value = '';
+        if (pastePreview) pastePreview.classList.add('hidden');
+        btnConfirmPaste.disabled = true;
+      });
+    }
+
+    const btnPickOnMap = $('btn-pick-on-map');
+    if (btnPickOnMap) {
+      btnPickOnMap.addEventListener('click', () => {
+        closePicksModal();
+        setMapPickMode(true);
+      });
+    }
+    const btnCancelMapPick = $('btn-cancel-map-pick');
+    if (btnCancelMapPick) {
+      btnCancelMapPick.addEventListener('click', () => {
+        setMapPickMode(false);
+        openPicksModal('manual');
+      });
+    }
+
+    const btnSaveManual = $('btn-save-manual');
+    if (btnSaveManual) {
+      btnSaveManual.addEventListener('click', () => {
+        const errEl = $('manual-error');
+        const name = ($('manual-name') && $('manual-name').value.trim()) || '';
+        const coordRaw = ($('manual-coords') && $('manual-coords').value.trim()) || '';
+        const coord = parseCoordPair(coordRaw);
+        if (!name) {
+          if (errEl) { errEl.textContent = '请填写餐厅名称'; errEl.classList.remove('hidden'); }
+          return;
+        }
+        if (!coord) {
+          if (errEl) { errEl.textContent = '请填写有效的中国境内坐标，或点击右侧「地图选点」直接选取'; errEl.classList.remove('hidden'); }
+          return;
+        }
+        if (errEl) errEl.classList.add('hidden');
+        const editId = ($('manual-edit-id') && $('manual-edit-id').value.trim()) || '';
+        const rec = normalizeClientPick({
+          id: editId || undefined,
+          name,
+          lat: coord[0],
+          lon: coord[1],
+          area: ($('manual-area') && $('manual-area').value.trim()) || '',
+          avg_price: ($('manual-price') && $('manual-price').value.trim()) || 0,
+          cuisine: ($('manual-cuisine') && $('manual-cuisine').value) || '自选风味',
+          badge: ($('manual-badge') && $('manual-badge').value.trim()) || '我的精选',
+          must_order: ($('manual-must-order') && $('manual-must-order').value.trim()) || '',
+          highlight: ($('manual-highlight') && $('manual-highlight').value.trim()) || '',
+          source_note: editId ? '我的精选（已编辑）' : '手动添加到我的精选',
+        }, 'gcj02', '');
+        if (!rec) return;
+        closePicksModal();
+        upsertUserPick(rec, editId || null);
       });
     }
 
@@ -1984,8 +3136,19 @@
       });
     }
 
-    // 17. Click-anywhere map routing
+    // 17. Click-anywhere map routing (or map coordinate pick mode)
     map.on('click', (e) => {
+      if (mapPickMode) {
+        setMapPickMode(false);
+        const backdrop = $('picks-modal-backdrop');
+        if (backdrop) backdrop.classList.remove('hidden');
+        switchModalTab('manual');
+        if ($('manual-coords')) {
+          $('manual-coords').value = `${e.latlng.lat.toFixed(6)}, ${e.latlng.lng.toFixed(6)}`;
+        }
+        showToast('已填入地图选中坐标');
+        return;
+      }
       const pop = $('layers-popover');
       if (pop && !pop.classList.contains('hidden')) {
         closeLayersPopover();
@@ -1999,9 +3162,20 @@
       renderMarkers();
     });
 
-    // 19. Keyboard shortcuts: Escape (close popover or exit detail view), / (focus search)
+    // 19. Keyboard shortcuts: Escape (cancel map pick / close modal / popover / detail), / (focus search)
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        if (mapPickMode) {
+          setMapPickMode(false);
+          const backdrop = $('picks-modal-backdrop');
+          if (backdrop) backdrop.classList.remove('hidden');
+          return;
+        }
+        const modalBd = $('picks-modal-backdrop');
+        if (modalBd && !modalBd.classList.contains('hidden')) {
+          closePicksModal();
+          return;
+        }
         const pop = $('layers-popover');
         if (pop && !pop.classList.contains('hidden')) {
           closeLayersPopover();

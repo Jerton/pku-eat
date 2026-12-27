@@ -64,12 +64,18 @@ __APP_CSS__
 
       <div id="collection-bar" class="collection-bar" role="tablist" aria-label="探店分组">
         <button class="col-pill active" data-col="all" type="button">全部</button>
+        <button class="col-pill col-pill-picks" data-col="my_picks" type="button">★ 桐胃选<span id="my-picks-count" class="col-count hidden"></span></button>
         <button class="col-pill" data-col="hidden_gem" type="button">宝藏小馆</button>
         <button class="col-pill" data-col="liaison" type="button">驻京办神店</button>
         <button class="col-pill" data-col="old_beijing" type="button">老北京烟火</button>
         <button class="col-pill" data-col="new_mall" type="button">大融城/新店</button>
         <button class="col-pill" data-col="global_spicy" type="button">异国/夜宵</button>
         <button class="col-pill" data-col="splurge" type="button">顶配犒劳</button>
+      </div>
+
+      <div id="my-picks-bar" class="my-picks-bar hidden">
+        <button id="btn-open-picks-modal" class="picks-action-btn primary" type="button">＋ 导入高德 / 添加</button>
+        <button id="btn-export-picks" class="picks-action-btn" type="button" title="导出为 my_restaurants.json，放入项目重算即可上线">导出 JSON</button>
       </div>
 
       <div id="filter-tray" class="hidden">
@@ -115,7 +121,10 @@ __APP_CSS__
     <div id="view-detail" class="hidden">
       <div class="detail-bar">
         <button id="btn-back" class="ghost-btn" type="button">← 返回列表</button>
-        <button id="btn-clear-route" class="ghost-btn" type="button">清除路线</button>
+        <div class="detail-bar-right">
+          <div id="detail-actions"></div>
+          <button id="btn-clear-route" class="ghost-btn" type="button">清除路线</button>
+        </div>
       </div>
       <div id="detail-body"></div>
     </div>
@@ -176,6 +185,136 @@ __APP_CSS__
     <span class="footer-sep" aria-hidden="true">｜</span>
     <span>点击地图任意点测算路线</span>
   </div>
+
+  <div id="map-pick-banner" class="map-pick-banner hidden" role="status">
+    <span>点击地图任意位置选取餐厅坐标（GCJ-02）</span>
+    <button id="btn-cancel-map-pick" class="ghost-btn" type="button">取消</button>
+  </div>
+
+  <div id="picks-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="picks-modal-title">
+    <div id="picks-modal" class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="picks-modal-title" class="modal-title">导入与管理「桐胃选」</h2>
+          <p class="modal-sub">支持高德收藏夹导出的 JSON / CSV / KML、单店分享链接或手动添加，导入后自动算路</p>
+        </div>
+        <button id="btn-close-picks-modal" class="icon-btn" type="button" aria-label="关闭弹窗">✕</button>
+      </div>
+
+      <div id="picks-modal-tabs" class="seg-control modal-tabs" role="tablist">
+        <button class="seg-btn active" data-tab="file" type="button">文件导入</button>
+        <button class="seg-btn" data-tab="paste" type="button">粘贴链接/文本</button>
+        <button class="seg-btn" data-tab="manual" type="button">手动添加</button>
+      </div>
+
+      <div class="modal-body">
+        <div id="tab-file" class="modal-pane">
+          <label id="file-dropzone" class="dropzone" for="picks-file-input">
+            <input id="picks-file-input" type="file" accept=".json,.geojson,.csv,.tsv,.kml,.txt" class="hidden" />
+            <div class="dropzone-title">点击选择文件或拖拽到此处</div>
+            <div class="dropzone-hint">支持高德网页版 / MapBridge JSON、高德 DIY 地图 CSV / KML、GeoJSON 及本站导出的 my_restaurants.json</div>
+          </label>
+
+          <div class="form-row-inline">
+            <label class="field-inline">
+              <span>坐标系</span>
+              <select id="import-crs-select" class="field-input">
+                <option value="auto" selected>自动识别（高德/CSV/KML=GCJ-02，GeoJSON=WGS-84）</option>
+                <option value="gcj02">高德火星坐标 (GCJ-02)</option>
+                <option value="wgs84">GPS 坐标 (WGS-84，自动纠偏)</option>
+              </select>
+            </label>
+          </div>
+          <label class="toggle-item modal-check">
+            <input id="chk-beijing-only" type="checkbox" checked />
+            <span>仅导入北京范围内点位（自动过滤外地旅游收藏）</span>
+          </label>
+
+          <div id="file-preview" class="import-preview hidden"></div>
+
+          <details class="import-guide">
+            <summary>如何导出高德地图收藏夹？</summary>
+            <ul>
+              <li><strong>方式 1（整夹导出）</strong>：电脑浏览器登录高德网页版（ditu.amap.com），用开源扩展（如 MapBridge）导出收藏夹 JSON 文件，直接拖入上方即可。</li>
+              <li><strong>方式 2（高德 DIY 地图）</strong>：登录 <code>wia.amap.com</code> 批量导出为 Excel/CSV 或 KML 文件后导入。</li>
+              <li><strong>方式 3（发布到线上）</strong>：在「我的精选」点<strong>导出 JSON</strong> 覆盖仓库根目录 <code>my_restaurants.json</code>，再运行 <code>python run_isochrone.py</code> 即可精确算路并同步到 GitHub Pages。</li>
+            </ul>
+          </details>
+
+          <div class="modal-footer">
+            <button id="btn-confirm-file-import" class="btn-primary" type="button" disabled>确认导入</button>
+          </div>
+        </div>
+
+        <div id="tab-paste" class="modal-pane hidden">
+          <label class="field-label" for="picks-paste-input">粘贴高德单店分享链接、JSON 片段或坐标列表（每行一条）</label>
+          <textarea id="picks-paste-input" class="field-textarea" rows="6" placeholder="示例 1：https://uri.amap.com/marker?position=116.3125,39.9810&amp;name=我最爱的馆子&#10;示例 2：宝藏小面馆, 116.3324, 39.9918, 45, 牛肉面超香&#10;示例 3：直接粘贴 JSON 数组 / 高德收藏 JSON"></textarea>
+          <div id="paste-preview" class="import-preview hidden"></div>
+          <div class="modal-footer">
+            <button id="btn-parse-paste" class="btn-soft" type="button">预览解析</button>
+            <button id="btn-confirm-paste-import" class="btn-primary" type="button" disabled>确认导入</button>
+          </div>
+        </div>
+
+        <div id="tab-manual" class="modal-pane hidden">
+          <input id="manual-edit-id" type="hidden" value="" />
+          <div class="form-grid">
+            <label class="field-block full">
+              <span class="field-label">餐厅名称 *</span>
+              <input id="manual-name" class="field-input" type="text" placeholder="例如：胡同口老火锅" />
+            </label>
+            <label class="field-block full">
+              <span class="field-label">坐标（高德 GCJ-02：纬度, 经度 或 经度, 纬度）*</span>
+              <div class="coord-input-row">
+                <input id="manual-coords" class="field-input" type="text" placeholder="39.99125, 116.30915" />
+                <button id="btn-pick-on-map" class="btn-soft" type="button">地图选点</button>
+              </div>
+            </label>
+            <label class="field-block">
+              <span class="field-label">商圈 / 位置</span>
+              <input id="manual-area" class="field-input" type="text" placeholder="例如：五道口 / 朝阳" />
+            </label>
+            <label class="field-block">
+              <span class="field-label">人均（¥，可选）</span>
+              <input id="manual-price" class="field-input" type="number" min="0" max="9999" placeholder="例如：95" />
+            </label>
+            <label class="field-block">
+              <span class="field-label">菜系分类</span>
+              <select id="manual-cuisine" class="field-input">
+                <option value="自选风味">自选风味</option>
+                <option value="铜锅涮肉/羊蝎子">铜锅涮肉/羊蝎子</option>
+                <option value="北京烤鸭/京菜">北京烤鸭/京菜</option>
+                <option value="地方菜/川湘鄂">地方菜/川湘鄂</option>
+                <option value="新疆/云南/西北菜">新疆/云南/西北菜</option>
+                <option value="烤肉/烧烤">烤肉/烧烤</option>
+                <option value="火锅/海鲜锅">火锅/海鲜锅</option>
+                <option value="韩餐/日料/东南亚">韩餐/日料/东南亚</option>
+                <option value="江浙/粤菜/西餐">江浙/粤菜/西餐</option>
+              </select>
+            </label>
+            <label class="field-block">
+              <span class="field-label">标签 / 收藏夹名</span>
+              <input id="manual-badge" class="field-input" type="text" placeholder="桐胃选" />
+            </label>
+            <label class="field-block full">
+              <span class="field-label">招牌必点（可选）</span>
+              <input id="manual-must-order" class="field-input" type="text" placeholder="用顿号分隔，如：手切鲜羊肉、糖蒜" />
+            </label>
+            <label class="field-block full">
+              <span class="field-label">个人备注 / 详细地址（可选）</span>
+              <textarea id="manual-highlight" class="field-textarea" rows="2" placeholder="排队情况、停车/地铁口提示或种草理由..."></textarea>
+            </label>
+          </div>
+          <div id="manual-error" class="form-error hidden"></div>
+          <div class="modal-footer">
+            <button id="btn-save-manual" class="btn-primary" type="button">保存到桐胃选</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script>
 __LEAFLET_JS__

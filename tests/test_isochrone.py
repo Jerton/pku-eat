@@ -176,7 +176,147 @@ def test_generated_artifacts_valid():
     assert "来菜·湖北头牌藕汤" in html
     assert "彭姐麻辣烫" in html
     assert "汗腾格里" in html
+    assert "桐胃选" in html
+    assert "picks-modal-backdrop" in html
+    assert '"my_picks":' in html
+    assert "湘彬萱" in html
+    assert "锦府盐帮" in html
+
+    my_picks_file = OUTPUT_DIR / "my_picks.json"
+    assert my_picks_file.exists()
+    my_picks = json.loads(my_picks_file.read_text(encoding="utf-8"))
+    assert len(my_picks) == 47
+    for p in my_picks:
+        assert p["is_user_pick"] is True
+        assert p["minutes"] > 0 and p["minutes"] < 1e9
+        assert len(p["route"]["legs"]) >= 1
+        if p.get("photo"):
+            assert (PROJECT_DIR / p["photo"]).exists(), f"Missing tasted photo: {p['photo']}"
 
     root_html = PROJECT_DIR / "index.html"
     assert root_html.exists()
     assert root_html.read_text(encoding="utf-8") == html
+
+
+def test_amap_favorites_importer_formats_and_dedup(tmp_path: Path):
+    """Verify JSON, GeoJSON, CSV, KML, Amap share links, folder link warning, and Beijing dedup."""
+    from dining_analyzer import evaluate_my_picks
+    from import_amap_favorites import (
+        is_amap_folder_landing_url,
+        merge_picks,
+        parse_csv_text,
+        parse_json_payload,
+        parse_kml_text,
+        parse_text_or_links,
+        save_my_restaurants,
+    )
+
+    # 1. Amap web / MapBridge style nested JSON (including a non-Beijing point)
+    amap_json = {
+        "data": {
+            "folderName": "北京吃喝",
+            "list": [
+                {
+                    "poiid": "B000A83M61",
+                    "common_name": "测试铜锅涮肉（五道口店）",
+                    "pointx": "116.3385",
+                    "pointy": "39.9929",
+                    "address": "海淀区成府路28号",
+                    "comment": "手切羊肉超嫩",
+                },
+                {
+                    "name": "外地测试店（上海）",
+                    "location": "121.4737,31.2304",
+                    "address": "上海市黄浦区",
+                },
+            ],
+        }
+    }
+    recs_json = parse_json_payload(amap_json, default_crs="gcj02")
+    assert len(recs_json) == 2
+    assert recs_json[0]["amap_poi_id"] == "B000A83M61"
+    assert recs_json[0]["cuisine"] == "铜锅涮肉/羊蝎子"
+    assert recs_json[0]["folder"] == "北京吃喝"
+
+    # 1b. MapBridge v2 export format (geometry.point is WGS-84 -> auto-converted to GCJ-02!)
+    mapbridge_v2 = {
+        "format": "mapbridge",
+        "version": 2,
+        "provider": "amap",
+        "items": [
+            {
+                "kind": "poi",
+                "id": "uuid-1",
+                "name": "北京大学畅春园小馆",
+                "address": "海淀区芙蓉北路",
+                "tags": ["海淀美食"],
+                "note": "MapBridge导出测试",
+                "geometry": {"type": "point", "point": {"lng": 116.296451, "lat": 39.992867}},
+            }
+        ],
+    }
+    recs_mb = parse_json_payload(mapbridge_v2, default_crs="auto")
+    assert len(recs_mb) == 1
+    assert recs_mb[0]["folder"] == "海淀美食"
+    # Verify WGS-84 -> GCJ-02 conversion applied (~0.0061 deg lon shift in Beijing)
+    assert 116.301 < recs_mb[0]["lon"] < 116.304
+    assert 39.993 < recs_mb[0]["lat"] < 39.995
+
+    # 2. CSV with Chinese headers
+    csv_txt = "店名,经度,纬度,地址,人均,备注\n胡同烤鸭小馆,116.3975,39.9355,西城区什刹海,128,提前预约\n"
+    recs_csv = parse_csv_text(csv_txt, default_crs="gcj02")
+    assert len(recs_csv) == 1
+    assert recs_csv[0]["avg_price"] == 128
+    assert recs_csv[0]["cuisine"] == "北京烤鸭/京菜"
+
+    # 3. KML with Folder
+    kml_txt = """<?xml version="1.0" encoding="UTF-8"?>
+    <kml xmlns="http://www.opengis.net/kml/2.2">
+      <Document><Folder><name>海淀私藏</name>
+        <Placemark>
+          <name>中关村云南菜</name>
+          <description>野生菌火锅很鲜</description>
+          <Point><coordinates>116.3135,39.9822,0</coordinates></Point>
+        </Placemark>
+      </Folder></Document>
+    </kml>"""
+    recs_kml = parse_kml_text(kml_txt, default_crs="gcj02")
+    assert len(recs_kml) == 1
+    assert recs_kml[0]["folder"] == "海淀私藏"
+    assert recs_kml[0]["cuisine"] == "新疆/云南/西北菜"
+
+    # 4. Amap single-POI link + app-only folder landing link warning
+    folder_link = (
+        "https://guinness.autonavi.com/activity/2020CommonLanding/index.html"
+        "?schema=amapuri%3A%2F%2Fajx_favorites%2Ffolder%3Fdata%3D%257B%2522ugcId%2522%253A%252205937003370295348589%2522%257D"
+        "&share_from=favorites_FavoriteFolder"
+    )
+    assert is_amap_folder_landing_url(folder_link)
+    single_link = "https://uri.amap.com/marker?position=116.3545,39.9410&name=%E8%A5%BF%E7%9B%B4%E9%97%A8%E5%A5%BD%E5%BA%97"
+    recs_txt, warns = parse_text_or_links(f"{folder_link}\n{single_link}\n", resolve_redirects=False)
+    assert len(recs_txt) == 1
+    assert recs_txt[0]["name"] == "西直门好店"
+    assert any("2020CommonLanding" in w for w in warns)
+
+    # 5. Merge + Beijing filter + preserve manual edits + exact Python routing
+    merged, stats = merge_picks([], recs_json + recs_csv + recs_kml + recs_txt, beijing_only=True)
+    assert stats["added"] == 4
+    assert stats["skipped_non_beijing"] == 1
+    assert len(merged) == 4
+
+    # Re-importing duplicate POI should update without creating duplicate
+    merged2, stats2 = merge_picks(merged, [recs_json[0]], beijing_only=True)
+    assert len(merged2) == 4
+    assert stats2["added"] == 0 and stats2["updated"] == 1
+
+    tmp_picks = tmp_path / "my_restaurants.json"
+    save_my_restaurants(merged2, tmp_picks)
+    g = BeijingTransitGraph(profile_name="peak", modes=("walk", "subway", "bus"))
+    s = IsochroneSolver(g, thresholds=(15, 30, 60), grid_step_m=250.0)
+    evaluated = evaluate_my_picks(s, my_picks_path=tmp_picks)
+    assert len(evaluated) == 4
+    for r in evaluated:
+        assert r["is_user_pick"] is True
+        assert r["collection"] == "my_picks"
+        assert 5.0 <= r["minutes"] <= 60.0
+        assert len(r["route"]["legs"]) >= 1
